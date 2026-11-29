@@ -2267,3 +2267,142 @@ describe('Target size — WCAG 2.5.8 (F6)', () => {
     expect(rule).not.toMatch(/padding:\s*12px 0;/);
   });
 });
+
+// --------------------------------
+// #15 - SORT-KEY, ROW-KEY, CLASSNAME INVARIANTS
+// --------------------------------
+
+describe('Invariants (#15)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  type Loose = Record<string, unknown>;
+
+  // [6] A controlled sortState bypasses handleSort, so sortedData must validate the key too.
+  it('[6] controlled sortState with a denylisted key returns data unsorted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rows: Loose[] = [{ constructor: 'b' }, { constructor: 'a' }];
+    const { result } = renderHook(() =>
+      useSort(rows, undefined, { key: 'constructor', direction: 'asc' }),
+    );
+    expect(result.current.sortedData).toBe(rows);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('[6] controlled sortState with a non-word key returns data unsorted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rows: Loose[] = [{ 'a-b': 2 }, { 'a-b': 1 }];
+    const { result } = renderHook(() => useSort(rows, undefined, { key: 'a-b', direction: 'asc' }));
+    expect(result.current.sortedData).toBe(rows);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('[6] sorting reads own properties only (inherited values are treated as missing)', () => {
+    const own = { id: 1, rank: 'z' };
+    const inherited = Object.assign(Object.create({ rank: 'a' }) as Loose, { id: 2 });
+    const { result } = renderHook(() =>
+      useSort<Loose>([own, inherited], undefined, { key: 'rank', direction: 'asc' }),
+    );
+    // Inherited 'a' would sort first; own-only reads make it missing, so it sorts last.
+    expect(result.current.sortedData.map((r) => r.id)).toEqual([1, 2]);
+  });
+
+  // [7] One own-property, primitive-only, length-checked row-key extractor everywhere.
+  const SEL_COLUMNS: ColumnDef<Loose>[] = [{ key: 'c-name', path: 'name', label: 'Name' }];
+
+  it('[7] Table row keys ignore inherited rowKey values', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const proto = { id: 'x' };
+    const a = Object.assign(Object.create(proto) as Loose, { name: 'A' });
+    const b = Object.assign(Object.create(proto) as Loose, { name: 'B' });
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    expect(screen.queryByLabelText('Select row x')).toBeNull();
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] non-primitive rowKey values fall back to the index', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: { n: 1 }, name: 'A' };
+    const b: Loose = { id: { n: 2 }, name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] null rowKey values fall back to the index in Table and useSelection alike', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: null, name: 'A' };
+    const b: Loose = { id: null, name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] rowKey values longer than 512 characters fall back to the index (select-all still works)', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: `${'k'.repeat(600)}1`, name: 'A' };
+    const b: Loose = { id: `${'k'.repeat(600)}2`, name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    expect(screen.getByLabelText('Select row 0')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Select all rows'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a, b]);
+  });
+
+  it('[7] useSelection keys ignore inherited and non-primitive values', () => {
+    const inherited = Object.create({ id: 7 }) as Loose;
+    const objectKey: Loose = { id: { n: 1 } };
+    const onSelectionChange = vi.fn();
+    const { result } = renderHook(() => useSelection<Loose>([inherited, objectKey], 'id', onSelectionChange));
+    act(() => result.current.handleSelect('1'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([objectKey]);
+    expect(result.current.selectedRows).toEqual([objectKey]);
+  });
+
+  // [52] A rejected column.className is not emitted at all.
+  it('[52] a className that fails validation is not emitted on th or td', () => {
+    const cols: ColumnDef<TestItem>[] = [
+      { key: 'c-name', path: 'name', label: 'Name', className: 'bad;color:red' },
+    ];
+    render(<Table<TestItem> columns={cols} data={[TEST_DATA[0]]} rowKey="id" />);
+    const th = screen.getByRole('columnheader', { name: /Name/ });
+    const td = screen.getByRole('gridcell', { name: 'Alice' });
+    expect(th.getAttribute('class') ?? '').toBe('');
+    expect(td.getAttribute('class') ?? '').toBe('');
+  });
+
+  it('[52] a valid className keeps its current output exactly', () => {
+    const cols: ColumnDef<TestItem>[] = [
+      { key: 'c-name', path: 'name', label: 'Name', className: 'foo bar-baz' },
+    ];
+    render(<Table<TestItem> columns={cols} data={[TEST_DATA[0]]} rowKey="id" />);
+    expect(screen.getByRole('columnheader', { name: /Name/ }).className).toBe('rlt-th-foo foo bar-baz');
+    expect(screen.getByRole('gridcell', { name: 'Alice' }).className).toBe('rlt-td-foo foo bar-baz');
+  });
+
+  // [24] Non-number-coercible cells must not crash the comparator.
+  it('[24] sorting symbol-valued and null-prototype cells does not throw', () => {
+    const rows: Loose[] = [
+      { id: 1, v: Symbol('b') },
+      { id: 2, v: Object.create(null) },
+      { id: 3, v: Symbol('a') },
+      { id: 4, v: 5 },
+    ];
+    const { result } = renderHook(() => useSort<Loose>(rows));
+    expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
+    expect(result.current.sortedData).toHaveLength(4);
+  });
+});

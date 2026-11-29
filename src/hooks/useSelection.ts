@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { getItemValue } from '../utils/helpers';
+import { getSafeRowKey, readRowKey, MAX_ROW_KEY_LENGTH } from '../utils/helpers';
 
 interface UseSelectionResult<T> {
   selectedKeys: Set<string>;
@@ -12,23 +12,13 @@ interface UseSelectionResult<T> {
 }
 
 /** Maximum length for a valid row-key string (prototype-pollution guard - CWE-1321) */
-const MAX_KEY_LENGTH = 512;
+const MAX_KEY_LENGTH = MAX_ROW_KEY_LENGTH;
 
 /**
- * Safely read a row key from an item.
- * Uses hasOwnProperty to avoid prototype-chain traversal (CWE-1321).
- * Falls back to String(index) when the key is not an own property.
+ * Safely read a row key from an item: own, primitive, at most 512 characters
+ * (CWE-1321). Falls back to String(index) otherwise.
  */
-function safeRowKey<T extends object>(
-  item: T,
-  rowKey: string,
-  index: number
-): string {
-  if (!Object.prototype.hasOwnProperty.call(item, rowKey)) {
-    return String(index);
-  }
-  return String(getItemValue(item, rowKey));
-}
+const safeRowKey = getSafeRowKey;
 
 /**
  * Row selection keyed by `rowKey`, as used inside `<Table>`.
@@ -64,11 +54,12 @@ export function useSelection<T extends object>(
   // Derive a Set<string> from the controlled T[] (uses hasOwnProperty to stay safe)
   const controlledKeys = useMemo<Set<string>>(() => {
     if (!isControlled || !controlledSelectedRows) return new Set();
-    return new Set(
-      controlledSelectedRows
-        .filter((item) => Object.prototype.hasOwnProperty.call(item, rowKey))
-        .map((item) => String(getItemValue(item, rowKey)))
-    );
+    const keys = new Set<string>();
+    for (const item of controlledSelectedRows) {
+      const key = readRowKey(item, rowKey);
+      if (key !== undefined) keys.add(key);
+    }
+    return keys;
   }, [isControlled, controlledSelectedRows, rowKey]);
 
   // Effective selected keys: controlled value takes precedence over internal state

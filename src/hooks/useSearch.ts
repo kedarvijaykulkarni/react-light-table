@@ -4,7 +4,7 @@ import { toComparableString, getItemValue } from '../utils/helpers';
 /** Maximum search input length before the cap kicks in (ReDoS guard - CWE-1333) */
 const MAX_SEARCH_LENGTH = 200;
 
-/** Maximum cell value length to search against (prevents pathological comparison - CWE-770) */
+/** Maximum cell value length (UTF-16 code units, not bytes) to search against (prevents pathological comparison - CWE-770) */
 const MAX_CELL_VALUE_LENGTH = 10_000;
 
 interface UseSearchResult<T> {
@@ -26,7 +26,7 @@ interface UseSearchResult<T> {
  * @returns `searchText`, `filteredData`, `handleSearch(text)`, `clearSearch()` and `searchTruncated`.
  *
  * @remarks
- * - Only string and number values match; cells longer than 10,000 characters are skipped.
+ * - Only string and number values match; cells longer than 10,000 UTF-16 code units are skipped.
  * - A query longer than 200 characters (after trimming) is ignored: all rows are
  *   returned and `searchTruncated` is `true`.
  *

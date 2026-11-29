@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import type { SortState } from '../Table/Table.types';
-import { toComparableString, isNumericValue, getItemValue } from '../utils/helpers';
+import { toComparableString, isNumericValue, getOwnValue } from '../utils/helpers';
 
 interface UseSortResult<T> {
   sortState: SortState;
@@ -18,6 +18,11 @@ const SAFE_SORT_KEY_PATTERN = /^\w+$/;
 
 /** Denylist of dangerous prototype-access key prefixes (CWE-1321) */
 const SORT_KEY_DENYLIST = /^(__|prototype$|constructor$)/;
+
+/** True when a sort key may be used for a flat own-property row lookup. */
+function isSafeSortKey(key: string): boolean {
+  return SAFE_SORT_KEY_PATTERN.test(key) && !SORT_KEY_DENYLIST.test(key);
+}
 
 /** Maximum dataset size before sort is skipped to prevent UI freeze (DoS guard - CWE-400) */
 export const MAX_SORTABLE_ROWS = 100_000;
@@ -64,7 +69,7 @@ export function useSort<T extends object>(
       // Key sanitisation - reject non-word keys AND dangerous __ prefixed names (prevents __proto__ pollution).
       // A rejected key is ignored (warn + no-op) rather than thrown: an onClick handler that throws
       // would surface as an unhandled error in the consuming app.
-      if (!SAFE_SORT_KEY_PATTERN.test(key) || SORT_KEY_DENYLIST.test(key)) {
+      if (!isSafeSortKey(key)) {
         console.warn(
           `[useSort] Ignoring unsupported sort key "${key}". Sort keys must match ${String(SAFE_SORT_KEY_PATTERN)} ` +
             `and must not be prototype-access names; the column path is used for a flat row[key] lookup.`
@@ -121,9 +126,16 @@ export function useSort<T extends object>(
     const key = sortState.key;
     const direction = sortState.direction;
 
+    // Re-validate here: a controlled sortState never passes through handleSort (CWE-1321).
+    if (!isSafeSortKey(key)) {
+      console.warn(`[useSort] Ignoring unsupported sort key "${key}"; returning unsorted data.`);
+      return data;
+    }
+
     return [...data].sort((a, b) => {
-      const valA = getItemValue(a, key);
-      const valB = getItemValue(b, key);
+      // Own properties only: inherited values (constructor, toString, ...) read as missing.
+      const valA = getOwnValue(a, key);
+      const valB = getOwnValue(b, key);
 
       // Handle null/undefined - push them to the end
       if (valA === null || valA === undefined) return 1;
@@ -145,7 +157,7 @@ export function useSort<T extends object>(
 
   const sortSkipped =
     sortState.direction !== 'none' &&
-    !!sortState.key &&
+    isSafeSortKey(sortState.key) &&
     data.length > MAX_SORTABLE_ROWS;
 
   return { sortState, sortedData, handleSort, resetSort, sortSkipped };

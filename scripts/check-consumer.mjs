@@ -85,7 +85,11 @@ try {
     }).catch((e) => { console.error(e.message); process.exit(1); });
   `;
   try {
-    execFileSync(process.execPath, ['--no-experimental-detect-module', '-e', runtimeCheck], { cwd: consumerDir, stdio: 'inherit' });
+    // The flag exists from Node 20.10; older Node never detects ESM syntax, so it needs no flag.
+    const noDetect = process.allowedNodeEnvironmentFlags.has('--experimental-detect-module')
+      ? ['--no-experimental-detect-module']
+      : [];
+    execFileSync(process.execPath, [...noDetect, '-e', runtimeCheck], { cwd: consumerDir, stdio: 'inherit' });
     console.log('[check:consumer] runtime require/import OK');
   } catch {
     console.error('[check:consumer] FAIL: runtime require/import');

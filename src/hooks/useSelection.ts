@@ -31,9 +31,11 @@ const safeRowKey = getSafeRowKey;
  *   `handleSelect(key)`, `handleSelectAll(keys)` and `clearSelection()`.
  *
  * @remarks
- * Keys are compared as strings (`String(row[rowKey])`). `handleSelectAll` toggles:
- * when every given key is already selected it clears the selection.
- * `handleSelectAll` ignores keys longer than 512 characters.
+ * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
+ * at most 512 characters (compared as a string); otherwise the row's index is used.
+ * Controlled `selectedRows` entries without a usable key are ignored. `handleSelectAll`
+ * toggles: when every given key is already selected it clears the selection, and it
+ * ignores keys longer than 512 characters.
  *
  * @example
  * ```ts

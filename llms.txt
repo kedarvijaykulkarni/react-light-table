@@ -15,21 +15,21 @@ npm install @kedman1234/react-light-table
 1. **Import the CSS once**, or the table renders unstyled:
    `import '@kedman1234/react-light-table/dist/table.css';` (alias: `@kedman1234/react-light-table/styles.css`). There is no `dist/index.css`.
 2. **Use named imports.** `import { Table } from '@kedman1234/react-light-table'`. There is no default export. Types: `import type { ColumnDef, TableProps, SortState } from '@kedman1234/react-light-table'`.
-3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not start with `__` or be `constructor` or `prototype`. An invalid sort key logs a console warning and is ignored; it never throws.
+3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not start with `__` or be `constructor` or `prototype`. This also applies to a controlled `sortState`. An invalid sort key logs a console warning and leaves the data unsorted; it never throws. Only own row properties are compared.
 4. **Every column needs `key`, `path` and `label`.** `key` must be unique.
 5. **Use `data` for anything non-trivial.** The `url` prop does one plain GET and accepts only:
    - an absolute `http:` or `https:` URL (relative paths such as `/api/users` are rejected)
    - a response with `Content-Type` containing `application/json`
-   - a body under 10,000,000 characters
-   - response headers that arrive within 30 seconds (the body read itself has no timeout)
+   - a body of at most 10,000,000 bytes (rejected early from `Content-Length`, otherwise enforced while streaming)
+   - a complete response (headers and body) within 30 seconds; the request is aborted on unmount or `url` change
    - a parsed body that is a top-level JSON array (`{ "data": [...] }` is rejected; elements are not validated, so send row objects)
 
    - a 2xx response status
 
    It sends no custom headers or options (only browser defaults such as same-origin cookies). For those cases, or for wrapped responses, fetch the data yourself and pass `data` plus `loading`.
-6. **Everything is client-side.** Search, sort and pagination always run over the rows the table holds. Controlled props (`searchValue`/`onSearchChange`, `sortState`/`onSortChange`, `page`/`onPageChange`, `selectedRows`/`onSelectionChange`) give the parent the state; they do not enable server-side mode. For server-side paging, pass only the current page as `data`, omit `pageSize`, and render your own pager. `page` is clamped to the page count computed from `data`.
+6. **Everything is client-side.** Search, sort and pagination always run over the rows the table holds. Controlled props (`searchValue`/`onSearchChange`, `sortState`/`onSortChange`, `page`/`onPageChange`, `selectedRows`/`onSelectionChange`) give the parent the state; they do not enable server-side mode. For server-side paging, pass only the current page as `data`, omit `pageSize`, and render your own pager. `page` is clamped to the page count computed from `data`, and the clamped page is reported once through `onPageChange` (not while the table has 0 rows). `page` and `pageSize` are normalized: fractions are floored, `NaN` page means 1, and a `pageSize` that is `NaN`, infinite or below 1 disables paging.
 7. **Controlled means fully owned.** A dimension is controlled when its value prop is not `undefined`. Always pair the value with its callback and update state in it, or the UI will not change. The unsorted state is `{ key: '', direction: 'none' }`.
-8. **Give rows a unique `rowKey`** (default `'id'`) when using selection or pagination. Rows without one fall back to an index that changes after a sort or filter and differs between pages, so selection picks the wrong rows. `onSelectionChange` only receives selected rows that match the current search.
+8. **Give rows a unique `rowKey`** (default `'id'`) when using selection or pagination. A row key must be an own string, number, bigint or boolean of at most 512 characters; rows without one (missing, `null`, object, inherited or too long) fall back to their index in the filtered and sorted list, which changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
 9. **Keep `columns` and `data` stable.** Define columns at module scope or wrap them in `useMemo`. A new `columns` array resets column visibility state.
 10. **Built-in limits:**
    - `useSort` leaves data unsorted above 100,000 rows.
@@ -62,7 +62,7 @@ interface ColumnDef<T> {
 
 interface TableProps<T> {
   columns: ColumnDef<T>[];
-  data?: T[];                        // url is not fetched when set; use one source per table
+  data?: T[];                        // url is not fetched when set; stale url errors are cleared
   url?: string;                      // see rule 5
   rowKey?: keyof T & string;         // default 'id'
   isSearchable?: boolean;            // default false

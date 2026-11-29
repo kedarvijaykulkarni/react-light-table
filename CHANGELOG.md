@@ -6,11 +6,27 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## 2.3.0 - 2026-11-29
 
 AI-assistant discovery, documentation accuracy, and the first fixes from the
-v2.3 hardening epic (#11): #13, #16, #26 and most of #12. The new `exports` map keeps
+v2.3 hardening epic (#11): #13, #14, #15, #16, #21, #26 and most of #12. The new `exports` map keeps
 the root import, `dist/index`, and every explicit file path under `dist/` working.
 
 ### Fixed
 
+- **`url` fetch hardening (#14).** The 30-second timeout now covers the whole
+  request including the body (a stalled body used to hang forever). Requests are
+  aborted on unmount, `url` change or switching to `data`. The 10 MB cap is now
+  10,000,000 **bytes**: rejected from `Content-Length` or counted while streaming,
+  instead of counting UTF-16 characters after a full download. Switching to `data`
+  after a failed fetch clears the stale error.
+- **Security invariants (#15).** Sort-key validation also applies to a controlled
+  `sortState`, and sorting reads own properties only. One row-key extractor (own
+  primitive, at most 512 characters, else index) is used for rendering, selection and
+  select-all, so `null` keys behave the same everywhere. An unsafe `column.className`
+  is no longer emitted. Symbol-valued cells no longer crash sorting.
+- **Pagination and empty state (#21).** A clamped page is written back (internal
+  state, or one `onPageChange` call when controlled), so clearing a search no longer
+  jumps back to a stale page. `page`/`pageSize` are normalized (fractions, `NaN`,
+  `Infinity`). `emptyMessage` now shows when a search matches nothing. Two nullish
+  values compare equal, so the sort comparator is consistent.
 - **Interface row types compile (#12, TS2344).** `Table`, `useSort`, `useSearch`
   and `useSelection` now take `T extends object` instead of
   `T extends Record<string, unknown>`, so `interface Row {...}` works under
@@ -66,8 +82,7 @@ the root import, `dist/index`, and every explicit file path under `dist/` workin
 - Documented that `path` is a flat lookup for display and search, not only for
   sort. Also documented that the column-visibility menu needs `isSearchable`.
 - Documented existing behaviour that consumers trip over:
-  - Selection payloads are limited to rows matching the active search, and
-    index-fallback row keys differ between pages (tracked in #17).
+  - Selection payloads are limited to rows matching the active search (tracked in #17).
   - A new `columns` array reference resets column state.
 
 ## 2.2.2 - 2026-11-29

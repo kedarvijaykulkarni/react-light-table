@@ -32,7 +32,8 @@ function normalizePage(page: number): number {
  * Client-side pagination, as used inside `<Table>`.
  *
  * @param data - All rows; the hook slices out the current page.
- * @param pageSize - Rows per page. `undefined` or `<= 0` disables paging (one page with all rows).
+ * @param pageSize - Rows per page; fractions are floored. `undefined`, `NaN`, infinite or a value
+ *   below 1 disables paging (one page with all rows).
  * @param onPageChange - Called with the new 1-based page.
  * @param controlledPage - Controlled 1-based page; when not `undefined` the hook is controlled.
  * @returns `currentPage`, `totalPages`, `paginatedData`, `startIndex`/`endIndex`
@@ -40,7 +41,10 @@ function normalizePage(page: number): number {
  *   `goToPrevPage` and `pageNumbers` (up to 5 page numbers around the current page).
  *
  * @remarks
- * Requested pages are clamped to `1..totalPages`.
+ * Requested pages are floored and clamped to `1..totalPages` (`NaN` becomes 1). When the
+ * effective page is clamped (for example a filter shrinks `totalPages`), the clamped page is
+ * stored: internal state when uncontrolled, one `onPageChange` call when controlled (skipped
+ * while there are 0 rows).
  *
  * @example
  * ```ts

@@ -37,10 +37,13 @@ export const MAX_SORTABLE_ROWS = 100_000;
  * @returns `sortState`, `sortedData`, `handleSort(key)`, `resetSort()` and `sortSkipped`.
  *
  * @remarks
- * - `handleSort(key)` cycles `asc` then `desc`. Keys must match `/^\w+$/` and not be
- *   prototype-access names; other keys log a warning and are ignored.
+ * - `handleSort(key)` cycles `asc` then `desc`. Keys must match `/^\w+$/`, must not start
+ *   with `__` and must not be `constructor`/`prototype`; other keys log a warning and are
+ *   ignored. A controlled `sortState` with such a key leaves the data unsorted.
+ * - Only own row properties are compared (inherited ones read as missing).
  * - Values are compared numerically when both are numeric, otherwise as
- *   case-insensitive strings; `null`/`undefined` sort last; objects compare as `''`.
+ *   case-insensitive strings; `null`/`undefined` sort last and compare equal to each
+ *   other; objects compare as `''`; symbols never throw.
  * - Above {@link MAX_SORTABLE_ROWS} (100,000) rows the data is returned unsorted and
  *   `sortSkipped` is `true`.
  *

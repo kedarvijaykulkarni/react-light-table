@@ -127,18 +127,20 @@ To run a single test by name:
 npx vitest run --reporter=verbose -t "test name substring"
 ```
 
-Current test count: **151 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
+Current test count: **182 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
 
 ### Security Constraints to Preserve
 
 Several security invariants are intentionally enforced in the source - do not remove them:
 - **URL validation** in remote data fetch: only `http`/`https` allowed (SSRF protection)
-- **Search length cap** (200 chars) and cell value cap (10KB) in `useSearch` (ReDoS/memory protection)
+- **Search length cap** (200 chars) and cell value cap (10,000 UTF-16 code units) in `useSearch` (ReDoS/memory protection)
 - **Sort key sanitization** and `hasOwnProperty` checks in `useSort` (prototype pollution protection)
 - **className validation** regex in `helpers.ts` (CSS injection protection)
 - **30-second AbortController timeout** on fetch requests
 - **Max dataset size guard** (100K rows for sort, 10MB for fetch response)
-- **Max key length guard** (512 chars) and `hasOwnProperty` checks in `useSelection` (prototype pollution protection)
+- **Row-key guard** in `utils/helpers.ts` (`readRowKey`/`getSafeRowKey`: own primitive, max 512 chars), shared by `Table` and `useSelection` (prototype pollution protection)
+- **Sort-key check in `sortedData`** too, so a controlled `sortState` cannot bypass it; sorting reads own properties only (`getOwnValue`)
+- **10,000,000-byte fetch cap** enforced from `Content-Length` and while streaming; the 30 s timeout covers the body, and cleanup aborts the request
 
 ### TypeScript Configuration
 

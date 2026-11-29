@@ -39,8 +39,7 @@ export interface ColumnDef<T = Record<string, unknown>> {
    *
    * @remarks
    * The first class also produces a derived `rlt-th-<class>` / `rlt-td-<class>` class.
-   * When the value contains characters outside `[\w\s-]`, the derived class is a bare
-   * `rlt-th-` / `rlt-td-`; stick to `[\w\s-]` class names.
+   * A value containing characters outside `[\w\s-]` is ignored entirely (CSS-injection guard).
    */
   className?: string;
   /**
@@ -95,8 +94,8 @@ export interface TableProps<T = Record<string, unknown>> {
    * Local row array. When provided (even an empty array), `url` is not fetched.
    *
    * @remarks
-   * Known limitation: switching from `url` to `data` after a failed or still-running
-   * fetch can leave the error or loading state showing. Prefer one source per mounted table.
+   * Switching from `url` to `data` aborts any in-flight request and clears a stale
+   * fetch error or loading state, so the data shows.
    *
    * @remarks
    * Rows must be flat objects. Pass a stable reference (state or `useMemo`):
@@ -112,9 +111,9 @@ export interface TableProps<T = Record<string, unknown>> {
    * - scheme must be `http:` or `https:`
    * - plain `GET` with no custom headers or options (browser defaults apply, e.g. same-origin cookies)
    * - response status must be 2xx
-   * - 30-second timeout until response headers arrive (the body read is not timed)
+   * - 30-second timeout for the whole request, body included; aborted on unmount or `url` change
    * - `Content-Type` must include `application/json`
-   * - body must be under 10,000,000 characters (checked after download)
+   * - body must be at most 10,000,000 bytes (rejected from `Content-Length`, else enforced while streaming)
    * - parsed JSON must be a top-level array (not `{ data: [...] }`); elements are not validated
    *
    * For auth headers, envelopes, relative URLs or server-side paging,
@@ -123,9 +122,10 @@ export interface TableProps<T = Record<string, unknown>> {
   url?: string;
   /**
    * Row property used as the unique row identity (selection, React keys).
-   * Rows without the property fall back to an index, which is not a stable identity
-   * (it changes with sort and filter, and differs between pages), so selection breaks.
-   * Always provide a real unique key when using selection or pagination.
+   * The key must be an own string, number, bigint or boolean of at most 512 characters.
+   * Rows without a usable key fall back to their index in the filtered and sorted rows,
+   * which is not a stable identity (it changes with sort and filter). Always provide a
+   * real unique key when using selection.
    * @default 'id'
    */
   rowKey?: keyof T & string;
@@ -177,7 +177,8 @@ export interface TableProps<T = Record<string, unknown>> {
    */
   loading?: boolean;
   /**
-   * Content shown when the source data is empty.
+   * Content shown when there are no rows to display: the source data is empty or the
+   * current search matches nothing.
    * @default 'No data available'
    */
   emptyMessage?: string | React.ReactNode;
@@ -248,7 +249,9 @@ export interface TableProps<T = Record<string, unknown>> {
   // Controlled page
   /**
    * Controlled current page (1-based). When not `undefined`, paging is controlled; update it from `onPageChange`.
-   * Values outside `1..totalPages` are clamped, where `totalPages` is computed from the rows the table holds.
+   * Values outside `1..totalPages` are clamped, where `totalPages` is computed from the rows the table holds,
+   * and the clamped page is reported once through `onPageChange` (skipped while there are 0 rows, so a
+   * page restored from the URL survives an initially empty fetch). Fractions are floored; `NaN` becomes 1.
    */
   page?: number;
   // onPageChange already exists and doubles as the controlled change handler.

@@ -40,12 +40,12 @@ These rules come from the source code. Code that breaks them compiles but misbeh
 1. **Import the CSS once.** Use `import "@kedman1234/react-light-table/dist/table.css"` (or the alias `@kedman1234/react-light-table/styles.css`). Without it the table is unstyled. There is no `dist/index.css`.
 2. **Use named imports.** `import { Table } from "@kedman1234/react-light-table"`. The package has no default export.
 3. **`path` is a flat key.** Cells read `row[path]`. Dot paths such as `"user.name"` render empty, are not searched, and cannot be sorted. Flatten your data, or read nested values in `render`. Sortable paths must match `/^\w+$/`.
-4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, under 10 MB, within 30 s, with a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
+4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, under 10,000,000 characters, with headers within 30 s and a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
 5. **Everything is client-side.** Search, sort and pagination run over the rows the table holds. Controlled props hand the *state* to you. They do not turn on a server-side mode. For server-side paging, pass one page as `data`, omit `pageSize`, and render your own pager.
 6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
 7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. Without one, rows fall back to an index that differs between pages, so selection breaks. `onSelectionChange` only receives selected rows that match the current search.
 8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
-9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path`, `rowKey` and `searchableFields` are type-checked against `Row`'s keys.
+9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path` and `rowKey` are type-checked against `Row`'s keys.
 10. **Next.js App Router:** the bundles ship with `"use client"`, so you can import `<Table>` straight into a Server Component page.
 11. **The column-visibility menu needs `isSearchable`.** The menu lives in the search toolbar.
 
@@ -108,7 +108,7 @@ The built-in fetch is deliberately constrained. If any of these do not hold it r
 
 - must be an absolute URL; relative paths such as `/api/users` are rejected
 - scheme must be `http:` or `https:` (SSRF guard)
-- 30-second timeout (`AbortController`)
+- 30-second timeout for the response headers (`AbortController`); reading the body has no timeout
 - response status must be 2xx
 - response `Content-Type` must include `application/json`
 - response body must be under 10,000,000 characters (checked after download)
@@ -129,7 +129,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `className` | `string` | `''` | Additional CSS class(es) for the `<table>` element |
 | `isSearchable` | `boolean` | `false` | Show the toolbar with the search input and column-visibility menu |
 | `isSelectable` | `boolean` | `false` | Show selection checkboxes |
-| `searchableFields` | `Array<keyof T & string>` | all visible columns | Which column paths to search |
+| `searchableFields` | `string[]` | all visible columns | Which column paths to search |
 | `pageSize` | `number` | - | Rows per page (omit to show all) |
 | `loading` | `boolean` | `false` | External loading state control |
 | `emptyMessage` | `string \| ReactNode` | `'No data available'` | Empty state message |
@@ -169,7 +169,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `formatter` | `(value, row) => ReactNode` | No | Simple cell transform (string/number output) |
 | `render` | `(value, row) => ReactNode` | No | Full JSX cell renderer - takes precedence over `formatter` |
 
-> **Sortable columns:** `path` is used as a flat `row[path]` lookup and must match `/^\w+$/` (word characters only, no dots, dashes or spaces, and not a prototype-access name). A `path` that fails this check logs a warning and the column simply does not sort — it never throws. For a derived or nested sort value, map your data to a flat key before passing it to the table.
+> **Sortable columns:** `path` is used as a flat `row[path]` lookup and must match `/^\w+$/` (word characters only, no dots, dashes or spaces), must not start with `__`, and must not be `constructor` or `prototype`. A `path` that fails this check logs a warning and the column simply does not sort — it never throws. For a derived or nested sort value, map your data to a flat key before passing it to the table.
 
 ### `SortState` type
 
@@ -411,7 +411,7 @@ export function EmployeeTable({ employees }: { employees: Employee[] }) {
 />
 ```
 
-The CSV export uses the current filtered and sorted dataset, not the raw input array. To prevent spreadsheet formula injection (OWASP), cells that start with `=`, `+`, `-`, `@`, a tab or a CR (after optional whitespace) are prefixed with `'`. Plain numbers such as `-125` are exported unchanged. Fields containing `"`, `,`, `;` or a line break are quoted.
+The CSV export uses the current filtered and sorted dataset, not the raw input array. To prevent spreadsheet formula injection (OWASP), cells that start with a tab or a CR, or with `=`, `+`, `-`, `@` (or their fullwidth forms `＝＋－＠`) after optional whitespace, are prefixed with `'`. Plain numbers such as `-125` are exported unchanged. Fields containing `"`, `,`, `;` or a line break are quoted. The file is comma-delimited; spreadsheets that import it with a different delimiter (such as `;` in some locales) are not covered by this guard.
 
 ### Column Resizing And Keyboard Navigation
 

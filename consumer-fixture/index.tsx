@@ -23,8 +23,9 @@ const columns: ColumnDef<Row>[] = [
 
 // @ts-expect-error 'missing' is not a key of Row
 export const badColumn: ColumnDef<Row> = { key: 'x', path: 'missing', label: 'X' };
-// @ts-expect-error 'missing' is not a key of Row
-export const badSearch: TableProps<Row> = { columns, searchableFields: ['missing'] };
+// searchableFields stays string[] in 2.x: a string[] variable must keep compiling.
+const fieldsFromConfig: string[] = ['name'];
+export const compatSearch: TableProps<Row> = { columns, searchableFields: fieldsFromConfig };
 
 export function Controlled(): JSX.Element {
   const [search, setSearch] = useState('');

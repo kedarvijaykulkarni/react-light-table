@@ -17,13 +17,14 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.esm.js",
-      "require": "./dist/index.js"
+      "module": "./dist/index.esm.js",
+      "default": "./dist/index.js"
     },
     "./dist/table.css": "./dist/table.css",
     "./styles.css": "./dist/table.css",
     "./llms.txt": "./llms.txt",
     "./package.json": "./package.json",
+    "./dist/index": "./dist/index.js",
     "./dist/*": "./dist/*"
   },
   "files": [

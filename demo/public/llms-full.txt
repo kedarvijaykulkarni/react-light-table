@@ -19,14 +19,14 @@ npm install @kedman1234/react-light-table
 1. **Import the CSS once**, or the table renders unstyled:
    `import '@kedman1234/react-light-table/dist/table.css';` (alias: `@kedman1234/react-light-table/styles.css`). There is no `dist/index.css`.
 2. **Use named imports.** `import { Table } from '@kedman1234/react-light-table'`. There is no default export. Types: `import type { ColumnDef, TableProps, SortState } from '@kedman1234/react-light-table'`.
-3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not be `__proto__`, `constructor` or `prototype`. An invalid sort key logs a console warning and is ignored; it never throws.
+3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not start with `__` or be `constructor` or `prototype`. An invalid sort key logs a console warning and is ignored; it never throws.
 4. **Every column needs `key`, `path` and `label`.** `key` must be unique.
 5. **Use `data` for anything non-trivial.** The `url` prop does one plain GET and accepts only:
    - an absolute `http:` or `https:` URL (relative paths such as `/api/users` are rejected)
    - a response with `Content-Type` containing `application/json`
    - a body under 10,000,000 characters
-   - a response that arrives within 30 seconds
-   - a parsed body that is a top-level JSON array of row objects (`{ "data": [...] }` is rejected)
+   - response headers that arrive within 30 seconds (the body read itself has no timeout)
+   - a parsed body that is a top-level JSON array (`{ "data": [...] }` is rejected; elements are not validated, so send row objects)
 
    - a 2xx response status
 
@@ -40,12 +40,12 @@ npm install @kedman1234/react-light-table
    - `useSearch` ignores queries longer than 200 characters and returns all rows.
    - Search matches only string and number cells, case-insensitive substring.
    - Sort, search and CSV export use `row[path]`, not the `render`/`formatter` output.
-   - CSV export prefixes cells that start with `= + - @`, a tab or a CR with `'` (formula-injection guard). Plain numbers such as `-5` are exported unchanged.
+   - CSV export prefixes with `'` any cell that starts with a tab or CR, or with `= + - @` (or fullwidth `＝ ＋ － ＠`) after optional whitespace (formula-injection guard). Plain numbers such as `-5` are exported unchanged. Open exports with the comma delimiter; other delimiters are not protected.
 
    `<Table>` shows a visible notice when a limit applies.
 11. **`isSearchable` also controls the column-visibility menu.** The menu lives in the search toolbar.
 12. **Next.js App Router:** the bundles start with `'use client'`, so `<Table>` can be imported directly from a Server Component page.
-13. **Row types:** `T` is any object type. Both `interface` and `type` work, and `path`, `rowKey` and `searchableFields` are checked against its keys.
+13. **Row types:** `T` is any object type. Both `interface` and `type` work, and `path` and `rowKey` are checked against its keys.
 
 ## Core API
 
@@ -66,12 +66,12 @@ interface ColumnDef<T> {
 
 interface TableProps<T> {
   columns: ColumnDef<T>[];
-  data?: T[];                        // takes priority over url
+  data?: T[];                        // url is not fetched when set; use one source per table
   url?: string;                      // see rule 5
   rowKey?: keyof T & string;         // default 'id'
   isSearchable?: boolean;            // default false
   isSelectable?: boolean;            // default false
-  searchableFields?: Array<keyof T & string>; // default: visible column paths
+  searchableFields?: string[];       // default: visible column paths
   pageSize?: number;                 // omit = no pagination
   loading?: boolean;
   emptyMessage?: ReactNode;          // default 'No data available'
@@ -168,12 +168,12 @@ These rules come from the source code. Code that breaks them compiles but misbeh
 1. **Import the CSS once.** Use `import "@kedman1234/react-light-table/dist/table.css"` (or the alias `@kedman1234/react-light-table/styles.css`). Without it the table is unstyled. There is no `dist/index.css`.
 2. **Use named imports.** `import { Table } from "@kedman1234/react-light-table"`. The package has no default export.
 3. **`path` is a flat key.** Cells read `row[path]`. Dot paths such as `"user.name"` render empty, are not searched, and cannot be sorted. Flatten your data, or read nested values in `render`. Sortable paths must match `/^\w+$/`.
-4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, under 10 MB, within 30 s, with a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
+4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, under 10,000,000 characters, with headers within 30 s and a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
 5. **Everything is client-side.** Search, sort and pagination run over the rows the table holds. Controlled props hand the *state* to you. They do not turn on a server-side mode. For server-side paging, pass one page as `data`, omit `pageSize`, and render your own pager.
 6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
 7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. Without one, rows fall back to an index that differs between pages, so selection breaks. `onSelectionChange` only receives selected rows that match the current search.
 8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
-9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path`, `rowKey` and `searchableFields` are type-checked against `Row`'s keys.
+9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path` and `rowKey` are type-checked against `Row`'s keys.
 10. **Next.js App Router:** the bundles ship with `"use client"`, so you can import `<Table>` straight into a Server Component page.
 11. **The column-visibility menu needs `isSearchable`.** The menu lives in the search toolbar.
 
@@ -236,7 +236,7 @@ The built-in fetch is deliberately constrained. If any of these do not hold it r
 
 - must be an absolute URL; relative paths such as `/api/users` are rejected
 - scheme must be `http:` or `https:` (SSRF guard)
-- 30-second timeout (`AbortController`)
+- 30-second timeout for the response headers (`AbortController`); reading the body has no timeout
 - response status must be 2xx
 - response `Content-Type` must include `application/json`
 - response body must be under 10,000,000 characters (checked after download)
@@ -257,7 +257,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `className` | `string` | `''` | Additional CSS class(es) for the `<table>` element |
 | `isSearchable` | `boolean` | `false` | Show the toolbar with the search input and column-visibility menu |
 | `isSelectable` | `boolean` | `false` | Show selection checkboxes |
-| `searchableFields` | `Array<keyof T & string>` | all visible columns | Which column paths to search |
+| `searchableFields` | `string[]` | all visible columns | Which column paths to search |
 | `pageSize` | `number` | - | Rows per page (omit to show all) |
 | `loading` | `boolean` | `false` | External loading state control |
 | `emptyMessage` | `string \| ReactNode` | `'No data available'` | Empty state message |
@@ -297,7 +297,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `formatter` | `(value, row) => ReactNode` | No | Simple cell transform (string/number output) |
 | `render` | `(value, row) => ReactNode` | No | Full JSX cell renderer - takes precedence over `formatter` |
 
-> **Sortable columns:** `path` is used as a flat `row[path]` lookup and must match `/^\w+$/` (word characters only, no dots, dashes or spaces, and not a prototype-access name). A `path` that fails this check logs a warning and the column simply does not sort — it never throws. For a derived or nested sort value, map your data to a flat key before passing it to the table.
+> **Sortable columns:** `path` is used as a flat `row[path]` lookup and must match `/^\w+$/` (word characters only, no dots, dashes or spaces), must not start with `__`, and must not be `constructor` or `prototype`. A `path` that fails this check logs a warning and the column simply does not sort — it never throws. For a derived or nested sort value, map your data to a flat key before passing it to the table.
 
 ### `SortState` type
 
@@ -539,7 +539,7 @@ export function EmployeeTable({ employees }: { employees: Employee[] }) {
 />
 ```
 
-The CSV export uses the current filtered and sorted dataset, not the raw input array. To prevent spreadsheet formula injection (OWASP), cells that start with `=`, `+`, `-`, `@`, a tab or a CR (after optional whitespace) are prefixed with `'`. Plain numbers such as `-125` are exported unchanged. Fields containing `"`, `,`, `;` or a line break are quoted.
+The CSV export uses the current filtered and sorted dataset, not the raw input array. To prevent spreadsheet formula injection (OWASP), cells that start with a tab or a CR, or with `=`, `+`, `-`, `@` (or their fullwidth forms `＝＋－＠`) after optional whitespace, are prefixed with `'`. Plain numbers such as `-125` are exported unchanged. Fields containing `"`, `,`, `;` or a line break are quoted. The file is comma-delimited; spreadsheets that import it with a different delimiter (such as `;` in some locales) are not covered by this guard.
 
 ### Column Resizing And Keyboard Navigation
 
@@ -740,7 +740,7 @@ export interface ColumnDef<T = Record<string, unknown>> {
      *
      * @remarks
      * For a `sortable` column it must match `/^\w+$/` and must not be a
-     * prototype-access name (`__proto__`, `constructor`, `prototype`). A path that
+     * prototype-access name: it must not start with `__` or be `constructor` / `prototype`. A path that
      * fails the check logs a console warning and the column does not sort; it never throws.
      */
     path: keyof T & string;
@@ -750,8 +750,9 @@ export interface ColumnDef<T = Record<string, unknown>> {
      * CSS class(es) applied to the column's header and body cells.
      *
      * @remarks
-     * The first class also produces a derived `rlt-th-<class>` / `rlt-td-<class>` class;
-     * that derived class is omitted when the value contains characters outside `[\w\s-]`.
+     * The first class also produces a derived `rlt-th-<class>` / `rlt-td-<class>` class.
+     * When the value contains characters outside `[\w\s-]`, the derived class is a bare
+     * `rlt-th-` / `rlt-td-`; stick to `[\w\s-]` class names.
      */
     className?: string;
     /**
@@ -802,7 +803,11 @@ export interface TableProps<T = Record<string, unknown>> {
      */
     columns: ColumnDef<T>[];
     /**
-     * Local row array. When provided (even an empty array), `url` is ignored.
+     * Local row array. When provided (even an empty array), `url` is not fetched.
+     *
+     * @remarks
+     * Known limitation: switching from `url` to `data` after a failed or still-running
+     * fetch can leave the error or loading state showing. Prefer one source per mounted table.
      *
      * @remarks
      * Rows must be flat objects. Pass a stable reference (state or `useMemo`):
@@ -818,10 +823,10 @@ export interface TableProps<T = Record<string, unknown>> {
      * - scheme must be `http:` or `https:`
      * - plain `GET` with no custom headers or options (browser defaults apply, e.g. same-origin cookies)
      * - response status must be 2xx
-     * - 30-second timeout
+     * - 30-second timeout until response headers arrive (the body read is not timed)
      * - `Content-Type` must include `application/json`
      * - body must be under 10,000,000 characters (checked after download)
-     * - parsed JSON must be a top-level array of row objects (not `{ data: [...] }`)
+     * - parsed JSON must be a top-level array (not `{ data: [...] }`); elements are not validated
      *
      * For auth headers, envelopes, relative URLs or server-side paging,
      * fetch in your app and pass `data` (plus `loading` while in flight).
@@ -855,8 +860,11 @@ export interface TableProps<T = Record<string, unknown>> {
      * Row properties to search. Only string and number values match
      * (case-insensitive substring).
      * @default the `path` of every visible column
+     *
+     * @remarks
+     * Typed `string[]` for 2.x compatibility; unknown names simply never match.
      */
-    searchableFields?: Array<keyof T & string>;
+    searchableFields?: string[];
     /**
      * Rows per page. Omit (or pass `0`) to show all rows without pagination.
      */
@@ -926,9 +934,9 @@ export interface TableProps<T = Record<string, unknown>> {
      *
      * @remarks
      * Exports `row[path]`, not `render`/`formatter` output. Values are sanitized against
-     * spreadsheet formula injection (OWASP): newlines become spaces, and cells starting with
-     * `=`, `+`, `-`, `@`, tab or CR (after optional whitespace) get a `'` prefix. Plain numbers
-     * such as `-5` are exported unchanged.
+     * spreadsheet formula injection (OWASP): cells starting with a tab or CR, or with `=`, `+`,
+     * `-`, `@` (or fullwidth forms) after optional whitespace, get a `'` prefix; newlines become
+     * spaces. Plain numbers such as `-5` are exported unchanged. Only the comma delimiter is covered.
      * @default false
      */
     exportCsv?: boolean;

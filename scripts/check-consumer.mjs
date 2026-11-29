@@ -69,6 +69,29 @@ try {
     }
   }
 
+  // 3b. Runtime resolution in Node, with ESM syntax detection disabled to match older Node
+  //     versions: native import and require of the root, the documented CSS paths, and
+  //     deep imports that resolved before the exports map existed.
+  const runtimeCheck = `
+    const { createRequire } = require('node:module');
+    const req = createRequire(process.cwd() + '/index.js');
+    const name = ${JSON.stringify(pkg.name)};
+    const must = ['Table', 'useSort', 'useSearch', 'useSelection', 'usePagination'];
+    const cjs = req(name);
+    for (const k of must) if (!cjs[k]) throw new Error('require: missing export ' + k);
+    for (const p of ['/dist/table.css', '/styles.css', '/llms.txt', '/package.json', '/dist/index', '/dist/index.js', '/dist/index.esm.js']) req.resolve(name + p);
+    import(name).then((esm) => {
+      for (const k of must) if (!esm[k]) throw new Error('import: missing export ' + k);
+    }).catch((e) => { console.error(e.message); process.exit(1); });
+  `;
+  try {
+    execFileSync(process.execPath, ['--no-experimental-detect-module', '-e', runtimeCheck], { cwd: consumerDir, stdio: 'inherit' });
+    console.log('[check:consumer] runtime require/import OK');
+  } catch {
+    console.error('[check:consumer] FAIL: runtime require/import');
+    failed = true;
+  }
+
   // 4. Strict tsc under both resolution modes.
   for (const mode of ['bundler', 'nodenext', 'no-css-decl']) {
     try {

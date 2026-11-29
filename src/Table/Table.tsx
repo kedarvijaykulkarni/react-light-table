@@ -60,19 +60,25 @@ function ExpandIcon({ expanded }: { expanded: boolean }): React.JSX.Element {
   );
 }
 
-/** Cells a spreadsheet could evaluate as a formula (OWASP CSV injection), optionally after leading whitespace. */
-const CSV_FORMULA_PREFIX = /^(?:[\t\r]|\s*[=+\-@])/;
+/**
+ * Cells a spreadsheet could evaluate as a formula (OWASP CSV injection): a leading tab or CR,
+ * or `= + - @` (or their fullwidth forms, formula introducers in some locales) after optional whitespace.
+ */
+const CSV_FORMULA_PREFIX = /^(?:[\t\r]|\s*[=+\-@＝＋－＠])/;
 /** Plain numbers such as -125 or -3.5 are data, not formulas, and must round-trip unchanged. */
 const CSV_PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
 
 function sanitizeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  let text = String(value).replace(/\r?\n|\r/g, ' ');
+  const raw = String(value);
+  // Classify the raw value, before newline normalization turns a leading CR into a space.
+  const risky = CSV_FORMULA_PREFIX.test(raw) && !CSV_PLAIN_NUMBER.test(raw);
+  let text = raw.replace(/\r?\n|\r/g, ' ');
   // Neutralize instead of deleting characters, so no data is lost (#16).
-  if (CSV_FORMULA_PREFIX.test(text) && !CSV_PLAIN_NUMBER.test(text)) {
+  if (risky) {
     text = `'${text}`;
   }
-  // Also quote ";": semicolon-separator locales would otherwise split the cell into a new formula cell.
+  // Also quote ";" so a field never splits in a ";"-delimited parse when it starts the line.
   if (/[",;\n\r]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }

@@ -28,7 +28,7 @@ export interface ColumnDef<T = Record<string, unknown>> {
    *
    * @remarks
    * For a `sortable` column it must match `/^\w+$/` and must not be a
-   * prototype-access name (`__proto__`, `constructor`, `prototype`). A path that
+   * prototype-access name: it must not start with `__` or be `constructor` / `prototype`. A path that
    * fails the check logs a console warning and the column does not sort; it never throws.
    */
   path: keyof T & string;
@@ -38,8 +38,9 @@ export interface ColumnDef<T = Record<string, unknown>> {
    * CSS class(es) applied to the column's header and body cells.
    *
    * @remarks
-   * The first class also produces a derived `rlt-th-<class>` / `rlt-td-<class>` class;
-   * that derived class is omitted when the value contains characters outside `[\w\s-]`.
+   * The first class also produces a derived `rlt-th-<class>` / `rlt-td-<class>` class.
+   * When the value contains characters outside `[\w\s-]`, the derived class is a bare
+   * `rlt-th-` / `rlt-td-`; stick to `[\w\s-]` class names.
    */
   className?: string;
   /**
@@ -91,7 +92,11 @@ export interface TableProps<T = Record<string, unknown>> {
    */
   columns: ColumnDef<T>[];
   /**
-   * Local row array. When provided (even an empty array), `url` is ignored.
+   * Local row array. When provided (even an empty array), `url` is not fetched.
+   *
+   * @remarks
+   * Known limitation: switching from `url` to `data` after a failed or still-running
+   * fetch can leave the error or loading state showing. Prefer one source per mounted table.
    *
    * @remarks
    * Rows must be flat objects. Pass a stable reference (state or `useMemo`):
@@ -107,10 +112,10 @@ export interface TableProps<T = Record<string, unknown>> {
    * - scheme must be `http:` or `https:`
    * - plain `GET` with no custom headers or options (browser defaults apply, e.g. same-origin cookies)
    * - response status must be 2xx
-   * - 30-second timeout
+   * - 30-second timeout until response headers arrive (the body read is not timed)
    * - `Content-Type` must include `application/json`
    * - body must be under 10,000,000 characters (checked after download)
-   * - parsed JSON must be a top-level array of row objects (not `{ data: [...] }`)
+   * - parsed JSON must be a top-level array (not `{ data: [...] }`); elements are not validated
    *
    * For auth headers, envelopes, relative URLs or server-side paging,
    * fetch in your app and pass `data` (plus `loading` while in flight).
@@ -144,8 +149,11 @@ export interface TableProps<T = Record<string, unknown>> {
    * Row properties to search. Only string and number values match
    * (case-insensitive substring).
    * @default the `path` of every visible column
+   *
+   * @remarks
+   * Typed `string[]` for 2.x compatibility; unknown names simply never match.
    */
-  searchableFields?: Array<keyof T & string>;
+  searchableFields?: string[];
   /**
    * Rows per page. Omit (or pass `0`) to show all rows without pagination.
    */
@@ -215,9 +223,9 @@ export interface TableProps<T = Record<string, unknown>> {
    *
    * @remarks
    * Exports `row[path]`, not `render`/`formatter` output. Values are sanitized against
-   * spreadsheet formula injection (OWASP): newlines become spaces, and cells starting with
-   * `=`, `+`, `-`, `@`, tab or CR (after optional whitespace) get a `'` prefix. Plain numbers
-   * such as `-5` are exported unchanged.
+   * spreadsheet formula injection (OWASP): cells starting with a tab or CR, or with `=`, `+`,
+   * `-`, `@` (or fullwidth forms) after optional whitespace, get a `'` prefix; newlines become
+   * spaces. Plain numbers such as `-5` are exported unchanged. Only the comma delimiter is covered.
    * @default false
    */
   exportCsv?: boolean;

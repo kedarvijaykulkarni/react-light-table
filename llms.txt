@@ -15,14 +15,14 @@ npm install @kedman1234/react-light-table
 1. **Import the CSS once**, or the table renders unstyled:
    `import '@kedman1234/react-light-table/dist/table.css';` (alias: `@kedman1234/react-light-table/styles.css`). There is no `dist/index.css`.
 2. **Use named imports.** `import { Table } from '@kedman1234/react-light-table'`. There is no default export. Types: `import type { ColumnDef, TableProps, SortState } from '@kedman1234/react-light-table'`.
-3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not be `__proto__`, `constructor` or `prototype`. An invalid sort key logs a console warning and is ignored; it never throws.
+3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not start with `__` or be `constructor` or `prototype`. An invalid sort key logs a console warning and is ignored; it never throws.
 4. **Every column needs `key`, `path` and `label`.** `key` must be unique.
 5. **Use `data` for anything non-trivial.** The `url` prop does one plain GET and accepts only:
    - an absolute `http:` or `https:` URL (relative paths such as `/api/users` are rejected)
    - a response with `Content-Type` containing `application/json`
    - a body under 10,000,000 characters
-   - a response that arrives within 30 seconds
-   - a parsed body that is a top-level JSON array of row objects (`{ "data": [...] }` is rejected)
+   - response headers that arrive within 30 seconds (the body read itself has no timeout)
+   - a parsed body that is a top-level JSON array (`{ "data": [...] }` is rejected; elements are not validated, so send row objects)
 
    - a 2xx response status
 
@@ -36,12 +36,12 @@ npm install @kedman1234/react-light-table
    - `useSearch` ignores queries longer than 200 characters and returns all rows.
    - Search matches only string and number cells, case-insensitive substring.
    - Sort, search and CSV export use `row[path]`, not the `render`/`formatter` output.
-   - CSV export prefixes cells that start with `= + - @`, a tab or a CR with `'` (formula-injection guard). Plain numbers such as `-5` are exported unchanged.
+   - CSV export prefixes with `'` any cell that starts with a tab or CR, or with `= + - @` (or fullwidth `＝ ＋ － ＠`) after optional whitespace (formula-injection guard). Plain numbers such as `-5` are exported unchanged. Open exports with the comma delimiter; other delimiters are not protected.
 
    `<Table>` shows a visible notice when a limit applies.
 11. **`isSearchable` also controls the column-visibility menu.** The menu lives in the search toolbar.
 12. **Next.js App Router:** the bundles start with `'use client'`, so `<Table>` can be imported directly from a Server Component page.
-13. **Row types:** `T` is any object type. Both `interface` and `type` work, and `path`, `rowKey` and `searchableFields` are checked against its keys.
+13. **Row types:** `T` is any object type. Both `interface` and `type` work, and `path` and `rowKey` are checked against its keys.
 
 ## Core API
 
@@ -62,12 +62,12 @@ interface ColumnDef<T> {
 
 interface TableProps<T> {
   columns: ColumnDef<T>[];
-  data?: T[];                        // takes priority over url
+  data?: T[];                        // url is not fetched when set; use one source per table
   url?: string;                      // see rule 5
   rowKey?: keyof T & string;         // default 'id'
   isSearchable?: boolean;            // default false
   isSelectable?: boolean;            // default false
-  searchableFields?: Array<keyof T & string>; // default: visible column paths
+  searchableFields?: string[];       // default: visible column paths
   pageSize?: number;                 // omit = no pagination
   loading?: boolean;
   emptyMessage?: ReactNode;          // default 'No data available'

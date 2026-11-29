@@ -33,7 +33,6 @@ export function useHooks(): void {
 // @ts-expect-error 'missing' is not a key of Row
 export const badColumn: ColumnDef<Row> = { key: 'x', path: 'missing', label: 'X' };
 
-// [51] `searchableFields` is restricted to the row's string keys.
-export const goodSearch: TableProps<Row> = { columns, searchableFields: ['name', 'age'] };
-// @ts-expect-error 'missing' is not a key of Row
-export const badSearch: TableProps<Row> = { columns, searchableFields: ['missing'] };
+// `searchableFields` stays `string[]` in 2.x (narrowing it would break string[] callers).
+const fieldsFromConfig: string[] = ['name', 'age'];
+export const goodSearch: TableProps<Row> = { columns, searchableFields: fieldsFromConfig };

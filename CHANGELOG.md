@@ -6,8 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## 2.3.0 - 2026-11-29
 
 AI-assistant discovery, documentation accuracy, and the first fixes from the
-v2.3 hardening epic (#11): #12, #13, #16 and #26. The new `exports` map keeps every
-previous import path working.
+v2.3 hardening epic (#11): #13, #16, #26 and most of #12. The new `exports` map keeps
+the root import, `dist/index`, and every explicit file path under `dist/` working.
 
 ### Fixed
 
@@ -22,14 +22,10 @@ previous import path working.
 - **CSV export keeps data and closes injection gaps (#16).** Cells that look
   like formulas get a `'` prefix instead of having characters stripped, so
   `-125` now exports as `-125`. Tab-, CR- and whitespace-prefixed formulas are
-  neutralized. Fields containing `;` are quoted, so semicolon-separator locales
-  cannot split a cell into a formula.
+  neutralized, as are fullwidth `＝＋－＠`. Fields containing `;` are also quoted.
+  The guard covers the comma delimiter the file is written with; importing it
+  with another delimiter is not covered.
 
-### Changed (types)
-
-- `searchableFields` is typed `Array<keyof T & string>` (#12). Passing a
-  `string[]` variable now needs a cast or a typed array; literal arrays of
-  valid keys are unaffected.
 
 ### Added
 
@@ -47,9 +43,12 @@ previous import path working.
 
 ### Changed
 
-- **`package.json` now has an `exports` map.** `"."` maps to types, ESM and CJS.
-  `./styles.css`, `./llms.txt` and `./package.json` are also exported. `./dist/*`
-  stays exported, so existing deep imports such as `dist/table.css` keep working.
+- **`package.json` now has an `exports` map.** `"."` maps to types, the ESM build for
+  bundlers (`module` condition) and the CJS build for Node (`default`, as before).
+  `./styles.css`, `./llms.txt`, `./package.json` and `./dist/index` are also exported,
+  and `./dist/*` keeps explicit file paths such as `dist/table.css` working.
+  Extensionless deep imports other than `dist/index` and directory imports such as
+  `dist/Table` no longer resolve.
 - New package `description` and `keywords`.
 - `prepublishOnly` also runs `check:dist` (asserts `'use client'`), `check:consumer`
   (packs the package and type-checks a strict consumer under bundler, NodeNext and

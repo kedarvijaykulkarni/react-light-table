@@ -7,7 +7,7 @@
 //    plus a consumer that has no `declare module '*.css'`.
 //
 // Uses this repo's typescript and @types/react (linked by junction), so no network access is needed.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -29,11 +29,10 @@ const junctions = [];
 
 try {
   // 1. Pack into the temp dir.
-  const dest = process.platform === 'win32' ? `"${workDir}"` : workDir; // shell: true on Windows (npm.cmd)
-  const packOut = execFileSync('npm', ['pack', '--json', '--pack-destination', dest], {
+  // A shell command string so npm.cmd resolves on Windows; workDir comes from mkdtemp, quoted for spaces.
+  const packOut = execSync(`npm pack --json --pack-destination "${workDir}"`, {
     cwd: repoRoot,
     encoding: 'utf8',
-    shell: process.platform === 'win32',
     env: { ...process.env, npm_config_ignore_scripts: 'true' },
   });
   const tarball = JSON.parse(packOut)[0].filename;

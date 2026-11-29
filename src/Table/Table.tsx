@@ -4,7 +4,7 @@ import { useSort, MAX_SORTABLE_ROWS } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { useSelection } from '../hooks/useSelection';
 import { usePagination } from '../hooks/usePagination';
-import { getDefaultClassName } from '../utils/helpers';
+import { getDefaultClassName, getItemValue } from '../utils/helpers';
 import './table.css';
 
 const VIRT_BUFFER = 10;
@@ -79,8 +79,8 @@ function sanitizeCsvCell(value: unknown): string {
   return text;
 }
 
-function getRowKey<T extends Record<string, unknown>>(item: T, rowKey: keyof T & string, fallback: number): string {
-  const value = item[rowKey];
+function getRowKey<T extends object>(item: T, rowKey: keyof T & string, fallback: number): string {
+  const value = getItemValue(item, rowKey);
   return value !== undefined && value !== null ? String(value) : String(fallback);
 }
 
@@ -115,7 +115,7 @@ function mergeStyles(...styles: Array<React.CSSProperties | undefined>): React.C
  * <Table<User> columns={columns} data={users} rowKey="id" isSearchable pageSize={10} />;
  * ```
  */
-function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.JSX.Element {
+function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
   const {
     columns,
     data: dataProp,

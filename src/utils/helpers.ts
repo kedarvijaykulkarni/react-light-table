@@ -38,10 +38,12 @@ export function isNumericValue(value: unknown): boolean {
 
 /**
  * Get a value from an item by key, returning undefined if not found.
+ * Accepts any object row type (including interfaces without an index signature).
+ * A plain property read: callers keep their own hasOwnProperty / key guards.
  */
-export function getItemValue<T extends Record<string, unknown>>(
+export function getItemValue<T extends object>(
   item: T,
   key: string
 ): unknown {
-  return item[key];
+  return (item as Record<string, unknown>)[key];
 }

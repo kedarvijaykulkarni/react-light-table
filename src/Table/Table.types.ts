@@ -145,7 +145,7 @@ export interface TableProps<T = Record<string, unknown>> {
    * (case-insensitive substring).
    * @default the `path` of every visible column
    */
-  searchableFields?: string[];
+  searchableFields?: Array<keyof T & string>;
   /**
    * Rows per page. Omit (or pass `0`) to show all rows without pagination.
    */

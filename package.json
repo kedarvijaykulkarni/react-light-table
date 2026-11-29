@@ -87,11 +87,12 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "dev": "vite demo",
-    "lint": "tsc --noEmit",
-    "prepublishOnly": "npm run lint && npm run test && npm run build && npm run check:dist && npm run docs:llms",
+    "lint": "tsc --noEmit && tsc -p tsconfig.demo.json",
+    "prepublishOnly": "npm run lint && npm run test && npm run build && npm run check:dist && npm run check:consumer && npm run docs:llms",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "docs:llms": "node scripts/build-llms.mjs",
     "check:dist": "node scripts/check-dist.mjs",
+    "check:consumer": "node scripts/check-consumer.mjs",
     "build:demo": "vite build demo"
   }
 }

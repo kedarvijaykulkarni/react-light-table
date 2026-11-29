@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import type { SortState } from '../Table/Table.types';
-import { toComparableString, isNumericValue } from '../utils/helpers';
+import { toComparableString, isNumericValue, getItemValue } from '../utils/helpers';
 
 interface UseSortResult<T> {
   sortState: SortState;
@@ -45,7 +45,7 @@ export const MAX_SORTABLE_ROWS = 100_000;
  * handleSort('name'); // asc, call again for desc
  * ```
  */
-export function useSort<T extends Record<string, unknown>>(
+export function useSort<T extends object>(
   data: T[],
   onSort?: (column: string, direction: 'asc' | 'desc') => void,
   /** Controlled sort state. When provided the hook is sort-controlled. */
@@ -122,8 +122,8 @@ export function useSort<T extends Record<string, unknown>>(
     const direction = sortState.direction;
 
     return [...data].sort((a, b) => {
-      const valA = a[key];
-      const valB = b[key];
+      const valA = getItemValue(a, key);
+      const valB = getItemValue(b, key);
 
       // Handle null/undefined - push them to the end
       if (valA === null || valA === undefined) return 1;

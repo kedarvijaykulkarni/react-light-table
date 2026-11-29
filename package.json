@@ -88,8 +88,9 @@
     "test:coverage": "vitest run --coverage",
     "dev": "vite demo",
     "lint": "tsc --noEmit",
-    "prepublishOnly": "npm run lint && npm run test && npm run build && npm run docs:llms",
+    "prepublishOnly": "npm run lint && npm run test && npm run build && npm run check:dist && npm run docs:llms",
     "clean": "rimraf dist",
-    "docs:llms": "node scripts/build-llms.mjs"
+    "docs:llms": "node scripts/build-llms.mjs",
+    "check:dist": "node scripts/check-dist.mjs"
   }
 }

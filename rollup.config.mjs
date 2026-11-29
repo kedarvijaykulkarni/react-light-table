@@ -30,7 +30,9 @@ export default {
       extract: 'table.css',
       minimize: true,
     }),
-    terser(),
+    // #13: Next.js App Router client boundary. Added via terser's preamble because
+    // terser drops a rollup output.banner directive.
+    terser({ format: { preamble: "'use client';" } }),
   ],
   external: ['react', 'react-dom', 'react/jsx-runtime'],
 };

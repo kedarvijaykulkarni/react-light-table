@@ -87,9 +87,10 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "dev": "vite demo",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc -p tsconfig.demo.json",
     "prepublishOnly": "npm run lint && npm run test && npm run build && npm run docs:llms",
     "clean": "rimraf dist",
-    "docs:llms": "node scripts/build-llms.mjs"
+    "docs:llms": "node scripts/build-llms.mjs",
+    "check:consumer": "node scripts/check-consumer.mjs"
   }
 }

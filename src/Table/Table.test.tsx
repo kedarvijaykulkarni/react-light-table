@@ -2062,6 +2062,7 @@ describe('Priority 2 developer experience features', () => {
     ['space-prefixed formula', ' =1+1', "' =1+1"],
     ['CR-prefixed formula', '\r=cmd', "' =cmd"],
     ['comma is quoted', 'a,b', '"a,b"'],
+    ['semicolon is quoted (semicolon-separator locales)', 'x;=1+1', '"x;=1+1"'],
     ['quote is escaped', 'say "hi"', '"say ""hi"""'],
     ['quoted formula', '=HYPERLINK("x")', '"\'=HYPERLINK(""x"")"'],
   ])('CSV export: %s', async (_label, input, expected) => {

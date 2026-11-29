@@ -72,7 +72,8 @@ function sanitizeCsvCell(value: unknown): string {
   if (CSV_FORMULA_PREFIX.test(text) && !CSV_PLAIN_NUMBER.test(text)) {
     text = `'${text}`;
   }
-  if (/[",\n\r]/.test(text)) {
+  // Also quote ";": semicolon-separator locales would otherwise split the cell into a new formula cell.
+  if (/[",;\n\r]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
   return text;

@@ -137,9 +137,11 @@ export function useSort<T extends object>(
       const valA = getOwnValue(a, key);
       const valB = getOwnValue(b, key);
 
-      // Handle null/undefined - push them to the end
-      if (valA === null || valA === undefined) return 1;
-      if (valB === null || valB === undefined) return -1;
+      // Handle null/undefined - push them to the end in both directions; two nullish
+      // values compare equal so the comparator stays antisymmetric.
+      const nullA = valA === null || valA === undefined;
+      const nullB = valB === null || valB === undefined;
+      if (nullA || nullB) return nullA === nullB ? 0 : nullA ? 1 : -1;
 
       // Numeric comparison
       if (isNumericValue(valA) && isNumericValue(valB)) {

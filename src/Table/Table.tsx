@@ -3,7 +3,7 @@ import type { TableProps, InternalColumn } from './Table.types';
 import { useSort, MAX_SORTABLE_ROWS } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { useSelection } from '../hooks/useSelection';
-import { usePagination } from '../hooks/usePagination';
+import { usePagination, normalizePageSize } from '../hooks/usePagination';
 import { getDefaultClassName, getSafeRowKey, isSafeClassName } from '../utils/helpers';
 import './table.css';
 
@@ -802,7 +802,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
   ]);
 
   const renderPagination = useCallback((): React.JSX.Element | null => {
-    if (!pageSize || pageSize <= 0 || totalItems === 0) return null;
+    if (!normalizePageSize(pageSize) || totalItems === 0) return null;
 
     return (
       <div className="rlt-pagination" role="navigation" aria-label="Table pagination">
@@ -1012,7 +1012,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         </p>
       )}
 
-      {sourceData.length === 0 && !showLoading && !error ? (
+      {filteredData.length === 0 && !showLoading && !error ? (
         <div className="rlt-state-container rlt-empty" role="status">
           {emptyMessage}
         </div>

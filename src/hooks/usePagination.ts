@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 
 interface UsePaginationResult<T> {
   currentPage: number;
@@ -11,6 +11,21 @@ interface UsePaginationResult<T> {
   goToNextPage: () => void;
   goToPrevPage: () => void;
   pageNumbers: number[];
+}
+
+/**
+ * Normalize a page size to a finite positive integer (fractional values are floored).
+ * Returns 0 (paging disabled) for undefined, NaN, Infinity or values below 1.
+ */
+export function normalizePageSize(pageSize: number | undefined): number {
+  if (pageSize === undefined || !Number.isFinite(pageSize)) return 0;
+  const size = Math.floor(pageSize);
+  return size >= 1 ? size : 0;
+}
+
+/** Normalize a requested page to an integer: NaN becomes 1, fractional values are floored. */
+function normalizePage(page: number): number {
+  return Number.isNaN(page) ? 1 : Math.floor(page);
 }
 
 /**
@@ -39,42 +54,67 @@ export function usePagination<T>(
   /** Controlled current page (1-based). When provided the hook is page-controlled. */
   controlledPage?: number,
 ): UsePaginationResult<T> {
+  // 0 means paging is disabled; otherwise a finite positive integer.
+  const size = normalizePageSize(pageSize);
   const isControlled = controlledPage !== undefined;
   const [internalPage, setInternalPage] = useState<number>(1);
 
   const totalItems = data.length;
 
   const totalPages = useMemo(() => {
-    if (!pageSize || pageSize <= 0) return 1;
-    return Math.max(1, Math.ceil(totalItems / pageSize));
-  }, [totalItems, pageSize]);
+    if (!size) return 1;
+    return Math.max(1, Math.ceil(totalItems / size));
+  }, [totalItems, size]);
 
   // Effective page: controlled value takes precedence, then clamp to valid range
   const rawPage = isControlled ? controlledPage : internalPage;
   const safePage = useMemo(() => {
-    return Math.min(Math.max(1, rawPage), totalPages);
+    return Math.min(Math.max(1, normalizePage(rawPage)), totalPages);
   }, [rawPage, totalPages]);
 
+  // When the effective page is clamped (e.g. a filter shrinks totalPages), store it:
+  // internal state in uncontrolled mode, onPageChange in controlled mode. Fires once
+  // per (rawPage, safePage) change, so a parent that ignores the callback cannot loop.
+  // Controlled mode skips this while there are no rows, so an empty (e.g. still-loading)
+  // dataset does not reset a page restored from the URL.
+  const onPageChangeRef = useRef(onPageChange);
+  onPageChangeRef.current = onPageChange;
+  const lastClampRef = useRef('');
+  useEffect(() => {
+    if (rawPage === safePage) {
+      lastClampRef.current = '';
+      return;
+    }
+    const clamp = `${rawPage}:${safePage}`;
+    if ((isControlled && totalItems === 0) || lastClampRef.current === clamp) return;
+    lastClampRef.current = clamp;
+    if (isControlled) {
+      onPageChangeRef.current?.(safePage);
+    } else {
+      setInternalPage(safePage);
+    }
+  }, [rawPage, safePage, totalItems, isControlled]);
+
   const paginatedData = useMemo(() => {
-    if (!pageSize || pageSize <= 0) return data;
-    const start = (safePage - 1) * pageSize;
-    const end = start + pageSize;
+    if (!size) return data;
+    const start = (safePage - 1) * size;
+    const end = start + size;
     return data.slice(start, end);
-  }, [data, safePage, pageSize]);
+  }, [data, safePage, size]);
 
   const startIndex = useMemo(() => {
-    if (!pageSize || pageSize <= 0 || totalItems === 0) return 0;
-    return (safePage - 1) * pageSize + 1;
-  }, [safePage, pageSize, totalItems]);
+    if (!size || totalItems === 0) return 0;
+    return (safePage - 1) * size + 1;
+  }, [safePage, size, totalItems]);
 
   const endIndex = useMemo(() => {
-    if (!pageSize || pageSize <= 0) return totalItems;
-    return Math.min(safePage * pageSize, totalItems);
-  }, [safePage, pageSize, totalItems]);
+    if (!size) return totalItems;
+    return Math.min(safePage * size, totalItems);
+  }, [safePage, size, totalItems]);
 
   const goToPage = useCallback(
     (page: number) => {
-      const target = Math.max(1, Math.min(page, totalPages));
+      const target = Math.max(1, Math.min(normalizePage(page), totalPages));
       if (!isControlled) setInternalPage(target);
       if (onPageChange) onPageChange(target);
     },

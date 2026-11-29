@@ -1355,8 +1355,9 @@ describe('Security Hardening', () => {
     const input = screen.getByLabelText('Search table data');
     await user.type(input, 'something');
 
+    // The over-long cell is skipped, so nothing matches and the empty state renders (#21 [30]).
     await waitFor(
-      () => expect(screen.getByRole('grid')).toBeInTheDocument(),
+      () => expect(screen.getByText('No data available')).toBeInTheDocument(),
       { timeout: 2000 }
     );
   });
@@ -2404,5 +2405,172 @@ describe('Invariants (#15)', () => {
     const { result } = renderHook(() => useSort<Loose>(rows));
     expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
     expect(result.current.sortedData).toHaveLength(4);
+  });
+});
+
+// --------------------------------
+// #21 - PAGINATION NORMALIZATION, EMPTY FILTERED STATE, COMPARATOR ANTISYMMETRY
+// --------------------------------
+
+describe('Pagination, empty state and comparator (#21)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // [21] The stored / controlled page follows the clamped page.
+  it('[21] uncontrolled: clamping persists, so clearing the search does not jump back', async () => {
+    const user = userEvent.setup();
+    renderTable({ data: LARGE_DATA, pageSize: 10, isSearchable: true });
+
+    await user.click(screen.getByLabelText('Page 5'));
+    expect(screen.getByText(/Showing 41-50 of 50 results/)).toBeInTheDocument();
+
+    const search = screen.getByLabelText('Search table data');
+    await user.type(search, 'User 7');
+    // "User 7" only: one page
+    expect(screen.getByText(/Showing 1-1 of 1 results/)).toBeInTheDocument();
+
+    await user.clear(search);
+    expect(screen.getByText(/Showing 1-10 of 50 results/)).toBeInTheDocument();
+  });
+
+  it('[21] controlled: onPageChange reports the clamped page once per change', () => {
+    const onPageChange = vi.fn();
+    const { rerender } = renderTable({ data: LARGE_DATA, pageSize: 10, page: 5, onPageChange });
+    expect(onPageChange).not.toHaveBeenCalled();
+
+    // Data shrinks to 2 pages while the parent still says page 5.
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 15)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />,
+    );
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+    expect(onPageChange).toHaveBeenLastCalledWith(2);
+
+    // Parent ignores the callback and re-renders with the same props: no loop.
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 15)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />,
+    );
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('[21] controlled: a parent that follows onPageChange settles on the clamped page', () => {
+    const onPage = vi.fn();
+    function Wrapper({ rows }: { rows: TestItem[] }) {
+      const [page, setPage] = useState(5);
+      return (
+        <Table<TestItem>
+          columns={TEST_COLUMNS}
+          data={rows}
+          rowKey="id"
+          pageSize={10}
+          page={page}
+          onPageChange={(p) => { onPage(p); setPage(p); }}
+        />
+      );
+    }
+    const { rerender } = render(<Wrapper rows={LARGE_DATA} />);
+    rerender(<Wrapper rows={LARGE_DATA.slice(0, 15)} />);
+    expect(onPage.mock.calls).toEqual([[2]]);
+    rerender(<Wrapper rows={LARGE_DATA} />);
+    expect(screen.getByText(/Showing 11-20 of 50 results/)).toBeInTheDocument();
+  });
+
+  // [22] page and pageSize are normalized to finite positive integers.
+  it('[22] fractional pageSize is floored', () => {
+    const { result } = renderHook(() => usePagination(LARGE_DATA, 10.5));
+    expect(result.current.totalPages).toBe(5);
+    expect(result.current.paginatedData).toHaveLength(10);
+    expect(result.current.endIndex).toBe(10);
+  });
+
+  it('[22] NaN / Infinity pageSize disables paging', () => {
+    for (const size of [NaN, Infinity, -Infinity]) {
+      const { result } = renderHook(() => usePagination(LARGE_DATA, size));
+      expect(result.current.totalPages).toBe(1);
+      expect(result.current.paginatedData).toHaveLength(50);
+      expect(result.current.startIndex).toBe(0);
+      expect(result.current.endIndex).toBe(50);
+    }
+  });
+
+  it('[22] fractional and NaN page values are normalized', () => {
+    const frac = renderHook(() => usePagination(LARGE_DATA, 10, undefined, 2.7));
+    expect(frac.result.current.currentPage).toBe(2);
+    expect(frac.result.current.paginatedData[0].id).toBe(11);
+    expect(frac.result.current.startIndex).toBe(11);
+
+    const nan = renderHook(() => usePagination(LARGE_DATA, 10, undefined, NaN));
+    expect(nan.result.current.currentPage).toBe(1);
+    expect(nan.result.current.paginatedData[0].id).toBe(1);
+    expect(nan.result.current.pageNumbers).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('[22] goToPage normalizes its argument', () => {
+    const onPageChange = vi.fn();
+    const { result } = renderHook(() => usePagination(LARGE_DATA, 10, onPageChange));
+    act(() => result.current.goToPage(3.9));
+    expect(result.current.currentPage).toBe(3);
+    act(() => result.current.goToPage(NaN));
+    expect(result.current.currentPage).toBe(1);
+    expect(onPageChange.mock.calls).toEqual([[3], [1]]);
+  });
+
+  it('[22] Table hides pagination controls for a non-finite pageSize', () => {
+    renderTable({ data: LARGE_DATA, pageSize: Infinity });
+    expect(screen.queryByRole('navigation', { name: 'Table pagination' })).toBeNull();
+  });
+
+  // [30] Zero search matches over non-empty data shows emptyMessage.
+  it('[30] shows emptyMessage when the search matches nothing', async () => {
+    const user = userEvent.setup();
+    renderTable({ isSearchable: true, emptyMessage: 'Nothing here!' });
+    await user.type(screen.getByLabelText('Search table data'), 'zzzz-no-match');
+    expect(screen.getByText('Nothing here!')).toBeInTheDocument();
+    // The search box stays so the user can change the query.
+    expect(screen.getByLabelText('Search table data')).toBeInTheDocument();
+  });
+
+  // [23] Comparator antisymmetry for nullish values.
+  it('[23] nullish values sort last in both directions, keeping their relative order', () => {
+    const rows = [
+      { id: 1, v: null },
+      { id: 2, v: 'b' },
+      { id: 3, v: undefined },
+      { id: 4, v: 'a' },
+      { id: 5, v: null },
+    ];
+    const asc = renderHook(() => useSort(rows, undefined, { key: 'v', direction: 'asc' }));
+    expect(asc.result.current.sortedData.map((r) => r.id)).toEqual([4, 2, 1, 3, 5]);
+    const desc = renderHook(() => useSort(rows, undefined, { key: 'v', direction: 'desc' }));
+    expect(desc.result.current.sortedData.map((r) => r.id)).toEqual([2, 4, 1, 3, 5]);
+  });
+});
+
+describe('Comparator antisymmetry (#21 [23])', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('[23] two nullish values compare equal in both argument orders', () => {
+    type Row = { id: number; v: string | null | undefined };
+    const rows: Row[] = [{ id: 1, v: null }, { id: 2, v: undefined }, { id: 3, v: 'a' }];
+    let comparator: ((a: Row, b: Row) => number) | undefined;
+    const realSort = Array.prototype.sort;
+    vi.spyOn(Array.prototype, 'sort').mockImplementation(function (this: Row[], fn?: (a: Row, b: Row) => number) {
+      comparator = fn;
+      return realSort.call(this, fn) as Row[];
+    } as typeof Array.prototype.sort);
+
+    for (const direction of ['asc', 'desc'] as const) {
+      comparator = undefined;
+      renderHook(() => useSort(rows, undefined, { key: 'v', direction }));
+      expect(comparator).toBeDefined();
+      const [nul, und, a] = rows;
+      expect(comparator!(nul, und)).toBe(0);
+      expect(comparator!(und, nul)).toBe(0);
+      // nullish still sorts last regardless of direction
+      expect(comparator!(nul, a)).toBeGreaterThan(0);
+      expect(comparator!(a, und)).toBeLessThan(0);
+    }
   });
 });

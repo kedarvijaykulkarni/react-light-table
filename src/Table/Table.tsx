@@ -3,8 +3,8 @@ import type { TableProps, InternalColumn } from './Table.types';
 import { useSort, MAX_SORTABLE_ROWS } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { useSelection } from '../hooks/useSelection';
-import { usePagination } from '../hooks/usePagination';
-import { getDefaultClassName, getItemValue } from '../utils/helpers';
+import { usePagination, normalizePageSize } from '../hooks/usePagination';
+import { getDefaultClassName, getSafeRowKey, isSafeClassName } from '../utils/helpers';
 import './table.css';
 
 const VIRT_BUFFER = 10;
@@ -85,9 +85,9 @@ function sanitizeCsvCell(value: unknown): string {
   return text;
 }
 
+/** Same own-property, primitive-only, length-checked key as useSelection (CWE-1321). */
 function getRowKey<T extends object>(item: T, rowKey: keyof T & string, fallback: number): string {
-  const value = getItemValue(item, rowKey);
-  return value !== undefined && value !== null ? String(value) : String(fallback);
+  return getSafeRowKey(item, rowKey, fallback);
 }
 
 function mergeStyles(...styles: Array<React.CSSProperties | undefined>): React.CSSProperties | undefined {
@@ -774,7 +774,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
                     column.pin === 'left' ? 'rlt-td--pin-left' :
                     column.pin === 'right' ? 'rlt-td--pin-right' : '';
                   const cellClass = [
-                    column.className ? `rlt-td-${defaultCls} ${column.className}` : '',
+                    isSafeClassName(column.className) ? `rlt-td-${defaultCls} ${column.className}` : '',
                     pinCls,
                   ].filter(Boolean).join(' ');
                   const colIndex = controlColumnCount + colOffset;
@@ -849,7 +849,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
   ]);
 
   const renderPagination = useCallback((): React.JSX.Element | null => {
-    if (!pageSize || pageSize <= 0 || totalItems === 0) return null;
+    if (!normalizePageSize(pageSize) || totalItems === 0) return null;
 
     return (
       <div className="rlt-pagination" role="navigation" aria-label="Table pagination">
@@ -976,7 +976,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
                 column.pin === 'left' ? 'rlt-th--pin-left' :
                 column.pin === 'right' ? 'rlt-th--pin-right' : '';
               const thClass = [
-                column.className ? `rlt-th-${defaultCls} ${column.className}` : '',
+                isSafeClassName(column.className) ? `rlt-th-${defaultCls} ${column.className}` : '',
                 pinCls,
               ].filter(Boolean).join(' ');
               const direction = sortState.key === column.path ? sortState.direction : 'none';
@@ -1059,7 +1059,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         </p>
       )}
 
-      {sourceData.length === 0 && !showLoading && !fetchError ? (
+      {filteredData.length === 0 && !showLoading && !fetchError ? (
         <div className="rlt-state-container rlt-empty" role="status">
           {emptyMessage}
         </div>

@@ -2267,3 +2267,237 @@ describe('Target size — WCAG 2.5.8 (F6)', () => {
     expect(rule).not.toMatch(/padding:\s*12px 0;/);
   });
 });
+
+// --------------------------------
+// REMOTE FETCH INVARIANTS (#14)
+// --------------------------------
+
+describe('Remote fetch invariants (#14)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const JSON_HEADERS = {
+    get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+  };
+
+  /** fetch mock that never resolves and records each call's AbortSignal. */
+  function mockPendingFetch(): AbortSignal[] {
+    const signals: AbortSignal[] = [];
+    global.fetch = vi.fn().mockImplementation(
+      (_url: string, opts?: RequestInit) =>
+        new Promise(() => {
+          if (opts?.signal) signals.push(opts.signal);
+        })
+    );
+    return signals;
+  }
+
+  // -- [4] abort on cleanup + timeout covers the body --
+
+  it('aborts the in-flight request on unmount', async () => {
+    const signals = mockPendingFetch();
+    const { unmount } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0].aborted).toBe(false);
+    unmount();
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it('aborts the previous request when url changes', async () => {
+    const signals = mockPendingFetch();
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  it('times out when headers arrive but the body stalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => new Promise<string>(() => {}), // body never arrives
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/stall" rowKey="id" />
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    vi.advanceTimersByTime(31_000);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Request timed out');
+    }, { timeout: 5_000 });
+  }, 10_000);
+
+  // -- [5] 10 MB cap counted in bytes, enforced while streaming --
+
+  const CAP = 10_000_000;
+
+  /** Response mock whose body is streamed through a reader in fixed-size chunks. */
+  function mockStreamedFetch(
+    bytes: Uint8Array,
+    opts: { chunkSize?: number; contentLength?: string } = {}
+  ): { reads: () => number; text: ReturnType<typeof vi.fn>; signals: AbortSignal[] } {
+    const chunkSize = opts.chunkSize ?? 1_000_000;
+    let offset = 0;
+    let readCount = 0;
+    const signals: AbortSignal[] = [];
+    const text = vi.fn(() => Promise.resolve(new TextDecoder().decode(bytes)));
+    global.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: {
+          get: (name: string) => {
+            const n = name.toLowerCase();
+            if (n === 'content-type') return 'application/json';
+            if (n === 'content-length') return opts.contentLength ?? null;
+            return null;
+          },
+        },
+        text,
+        body: {
+          getReader: () => ({
+            read: () => {
+              readCount++;
+              if (offset >= bytes.length) return Promise.resolve({ done: true, value: undefined });
+              const value = bytes.subarray(offset, offset + chunkSize);
+              offset += chunkSize;
+              return Promise.resolve({ done: false, value });
+            },
+            cancel: () => Promise.resolve(),
+            releaseLock: () => {},
+          }),
+        },
+      });
+    });
+    return { reads: () => readCount, text, signals };
+  }
+
+  /** A one-row JSON array whose name is `count` euro signs (3 bytes each in UTF-8). */
+  function euroRow(count: number): string {
+    return `[{"id":1,"name":"${'€'.repeat(count)}","age":1,"email":"e","city":"c"}]`;
+  }
+
+  it('rejects before reading the body when Content-Length exceeds the cap', async () => {
+    const m = mockStreamedFetch(new TextEncoder().encode('[]'), { contentLength: String(CAP + 1) });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/cl" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    });
+    expect(m.reads()).toBe(0);
+    expect(m.text).not.toHaveBeenCalled();
+    expect(m.signals[0].aborted).toBe(true);
+  });
+
+  it('aborts a streamed body once it crosses the byte cap (multi-byte chars)', async () => {
+    // ~3.4M characters but ~10.2M UTF-8 bytes: under the cap in UTF-16 units, over it in bytes.
+    const body = euroRow(3_400_000);
+    expect(body.length).toBeLessThan(CAP);
+    const bytes = new TextEncoder().encode(body);
+    expect(bytes.length).toBeGreaterThan(CAP);
+
+    const m = mockStreamedFetch(bytes);
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/big" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    });
+    // 11 chunks of 1 MB: the 11th crosses the cap, so the reader stops there (no final done read).
+    expect(m.reads()).toBe(11);
+    expect(m.text).not.toHaveBeenCalled();
+    expect(m.signals[0].aborted).toBe(true);
+  }, 30_000);
+
+  it('accepts a streamed body just under the byte cap', async () => {
+    const body = euroRow(3_333_300);
+    const bytes = new TextEncoder().encode(body);
+    expect(bytes.length).toBeLessThanOrEqual(CAP);
+    expect(bytes.length).toBeGreaterThan(CAP - 1_000);
+
+    // Odd chunk size so chunk boundaries split multi-byte characters.
+    mockStreamedFetch(bytes, { chunkSize: 999_999 });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/ok" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('grid')).toBeInTheDocument();
+    }, { timeout: 20_000 });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const cell = screen.getAllByRole('gridcell').find((c) => c.textContent?.startsWith('€'));
+    expect(cell?.textContent).toBe('€'.repeat(3_333_300));
+  }, 30_000);
+
+  it('counts bytes, not characters, when falling back to response.text()', async () => {
+    const body = euroRow(3_400_000);
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => Promise.resolve(body),
+    });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/text" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    }, { timeout: 20_000 });
+  }, 30_000);
+
+  // -- [19] local data replaces a failed or in-flight URL fetch --
+
+  it('shows local data after a failed URL fetch', async () => {
+    mockFetchError('Network error');
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/fail" rowKey="id" />
+    );
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+
+    rerender(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        url="https://api.example.com/fail"
+        data={TEST_DATA}
+        rowKey="id"
+      />
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+  });
+
+  it('shows local data and aborts when data replaces an in-flight URL fetch', async () => {
+    const signals = mockPendingFetch();
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/slow" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    rerender(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        url="https://api.example.com/slow"
+        data={TEST_DATA}
+        rowKey="id"
+      />
+    );
+    expect(signals[0].aborted).toBe(true);
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+  });
+});

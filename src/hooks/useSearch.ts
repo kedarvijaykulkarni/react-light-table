@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { toComparableString } from '../utils/helpers';
+import { toComparableString, getItemValue } from '../utils/helpers';
 
 /** Maximum search input length before the cap kicks in (ReDoS guard - CWE-1333) */
 const MAX_SEARCH_LENGTH = 200;
@@ -35,7 +35,7 @@ interface UseSearchResult<T> {
  * const { filteredData, searchText, handleSearch } = useSearch(rows, ['name', 'email']);
  * ```
  */
-export function useSearch<T extends Record<string, unknown>>(
+export function useSearch<T extends object>(
   data: T[],
   searchableFields?: string[],
   /** Controlled search value. When provided the hook is search-controlled. */
@@ -77,7 +77,7 @@ export function useSearch<T extends Record<string, unknown>>(
       const fieldsToSearch = searchableFields ?? Object.keys(item);
 
       return fieldsToSearch.some((field) => {
-        const value = item[field];
+        const value = getItemValue(item, field);
         // Only search string and number values
         if (typeof value === 'string' || typeof value === 'number') {
           // Skip individual cell values that are excessively long (CWE-770)

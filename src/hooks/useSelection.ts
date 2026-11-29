@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
+import { getItemValue } from '../utils/helpers';
 
 interface UseSelectionResult<T> {
   selectedKeys: Set<string>;
@@ -18,7 +19,7 @@ const MAX_KEY_LENGTH = 512;
  * Uses hasOwnProperty to avoid prototype-chain traversal (CWE-1321).
  * Falls back to String(index) when the key is not an own property.
  */
-function safeRowKey<T extends Record<string, unknown>>(
+function safeRowKey<T extends object>(
   item: T,
   rowKey: string,
   index: number
@@ -26,7 +27,7 @@ function safeRowKey<T extends Record<string, unknown>>(
   if (!Object.prototype.hasOwnProperty.call(item, rowKey)) {
     return String(index);
   }
-  return String(item[rowKey]);
+  return String(getItemValue(item, rowKey));
 }
 
 /**
@@ -50,7 +51,7 @@ function safeRowKey<T extends Record<string, unknown>>(
  * handleSelect(String(rows[0].id));
  * ```
  */
-export function useSelection<T extends Record<string, unknown>>(
+export function useSelection<T extends object>(
   data: T[],
   rowKey: string,
   onSelectionChange?: (selectedRows: T[]) => void,
@@ -66,7 +67,7 @@ export function useSelection<T extends Record<string, unknown>>(
     return new Set(
       controlledSelectedRows
         .filter((item) => Object.prototype.hasOwnProperty.call(item, rowKey))
-        .map((item) => String(item[rowKey]))
+        .map((item) => String(getItemValue(item, rowKey)))
     );
   }, [isControlled, controlledSelectedRows, rowKey]);
 

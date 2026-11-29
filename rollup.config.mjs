@@ -24,7 +24,7 @@ export default {
       tsconfig: './tsconfig.json',
       declaration: true,
       declarationDir: 'dist',
-      exclude: ['**/*.test.ts', '**/*.test.tsx', 'demo/**'],
+      exclude: ['**/*.test.ts', '**/*.test.tsx', '**/*.test-d.ts', '**/*.test-d.tsx', 'demo/**'],
     }),
     postcss({
       extract: 'table.css',

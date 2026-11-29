@@ -16,6 +16,25 @@ interface UseSearchResult<T> {
   searchTruncated: boolean;
 }
 
+/**
+ * Case-insensitive substring search over rows, as used inside `<Table>`.
+ *
+ * @param data - Rows to filter.
+ * @param searchableFields - Top-level row properties to search. Defaults to every own key of each row.
+ * @param controlledValue - Controlled search text; when not `undefined` the hook is controlled.
+ * @param onSearchChange - Called with the new text from `handleSearch` / `clearSearch`.
+ * @returns `searchText`, `filteredData`, `handleSearch(text)`, `clearSearch()` and `searchTruncated`.
+ *
+ * @remarks
+ * - Only string and number values match; cells longer than 10,000 characters are skipped.
+ * - A query longer than 200 characters (after trimming) is ignored: all rows are
+ *   returned and `searchTruncated` is `true`.
+ *
+ * @example
+ * ```ts
+ * const { filteredData, searchText, handleSearch } = useSearch(rows, ['name', 'email']);
+ * ```
+ */
 export function useSearch<T extends Record<string, unknown>>(
   data: T[],
   searchableFields?: string[],

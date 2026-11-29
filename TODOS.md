@@ -45,4 +45,5 @@ _None yet. Each merged issue adds one line here. Cleared when a version is publi
 
 ## Log
 
+- 2026-11-29 - v2.2.2 published. v2.3.0 release PR (docs/llm-discovery): llms.txt / llms-full.txt, public-API JSDoc, README guardrails, `exports` map (overlaps part of #12: exports only, not TS2344/TS2882). Untracked `.env` and `dist/index.js`.
 - 2026-11-07 — Epic #11 and sub-issues #12–#29 filed from the Codex deep review (58 findings) and the roadmap audit. Tracker created.

@@ -1,0 +1,119 @@
+# @kedman1234/react-light-table
+
+> Lightweight, zero-dependency, accessible React and TypeScript table component. It does client-side search, sorting, pagination, row selection, column visibility, column pinning, column resizing, row expansion, row virtualization and CSV export over a flat array of row objects. Peer dependencies: react >= 18, react-dom >= 18.
+
+The npm package name is `@kedman1234/react-light-table` (scoped). The unscoped `react-light-table` on npm is a different, unrelated package.
+
+## Install
+
+```bash
+npm install @kedman1234/react-light-table
+```
+
+## Mandatory rules (read before generating code)
+
+1. **Import the CSS once**, or the table renders unstyled:
+   `import '@kedman1234/react-light-table/dist/table.css';` (alias: `@kedman1234/react-light-table/styles.css`). There is no `dist/index.css`.
+2. **Use named imports.** `import { Table } from '@kedman1234/react-light-table'`. There is no default export. Types: `import type { ColumnDef, TableProps, SortState } from '@kedman1234/react-light-table'`.
+3. **`ColumnDef.path` is a flat top-level key**, and the cell value is `row[path]`. Dot paths like `'user.name'` are not resolved: the cell renders empty, search skips it, and sort refuses it. Flatten the data first, or read nested values inside `render`. For `sortable` columns, `path` must match `/^\w+$/` (letters, digits, underscore; no dots, dashes or spaces) and must not be `__proto__`, `constructor` or `prototype`. An invalid sort key logs a console warning and is ignored; it never throws.
+4. **Every column needs `key`, `path` and `label`.** `key` must be unique.
+5. **Use `data` for anything non-trivial.** The `url` prop does one plain GET and accepts only:
+   - an absolute `http:` or `https:` URL (relative paths such as `/api/users` are rejected)
+   - a response with `Content-Type` containing `application/json`
+   - a body under 10,000,000 characters
+   - a response that arrives within 30 seconds
+   - a parsed body that is a top-level JSON array of row objects (`{ "data": [...] }` is rejected)
+
+   - a 2xx response status
+
+   It sends no custom headers or options (only browser defaults such as same-origin cookies). For those cases, or for wrapped responses, fetch the data yourself and pass `data` plus `loading`.
+6. **Everything is client-side.** Search, sort and pagination always run over the rows the table holds. Controlled props (`searchValue`/`onSearchChange`, `sortState`/`onSortChange`, `page`/`onPageChange`, `selectedRows`/`onSelectionChange`) give the parent the state; they do not enable server-side mode. For server-side paging, pass only the current page as `data`, omit `pageSize`, and render your own pager. `page` is clamped to the page count computed from `data`.
+7. **Controlled means fully owned.** A dimension is controlled when its value prop is not `undefined`. Always pair the value with its callback and update state in it, or the UI will not change. The unsorted state is `{ key: '', direction: 'none' }`.
+8. **Give rows a unique `rowKey`** (default `'id'`) when using selection or pagination. Rows without one fall back to an index that changes after a sort or filter and differs between pages, so selection picks the wrong rows. `onSelectionChange` only receives selected rows that match the current search.
+9. **Keep `columns` and `data` stable.** Define columns at module scope or wrap them in `useMemo`. A new `columns` array resets column visibility state.
+10. **Built-in limits:**
+   - `useSort` leaves data unsorted above 100,000 rows.
+   - `useSearch` ignores queries longer than 200 characters and returns all rows.
+   - Search matches only string and number cells, case-insensitive substring.
+   - Sort, search and CSV export use `row[path]`, not the `render`/`formatter` output.
+   - CSV export strips leading `= + - @` (formula-injection guard), so `-5` exports as `5`.
+
+   `<Table>` shows a visible notice when a limit applies.
+11. **`isSearchable` also controls the column-visibility menu.** The menu lives in the search toolbar.
+12. **Next.js App Router:** the bundle has no `'use client'` directive. Render `<Table>` from a file that starts with `'use client'`.
+13. **Generic row types:** `T` must satisfy `Record<string, unknown>`. Declare rows with `type User = {...}` rather than `interface User {...}`, which fails with TS2344 under strict settings.
+
+## Core API
+
+```ts
+function Table<T extends Record<string, unknown>>(props: TableProps<T>): JSX.Element;
+
+interface ColumnDef<T> {
+  key: string;                       // unique column id
+  path: keyof T & string;            // flat row property
+  label: string;                     // header text
+  sortable?: boolean;                // default false
+  isVisible?: boolean;               // default true
+  pin?: 'left' | 'right';
+  className?: string;                // header + body cells
+  formatter?: (value: unknown, row: T) => ReactNode;
+  render?: (value: unknown, row: T) => ReactNode;  // wins over formatter
+}
+
+interface TableProps<T> {
+  columns: ColumnDef<T>[];
+  data?: T[];                        // takes priority over url
+  url?: string;                      // see rule 5
+  rowKey?: keyof T & string;         // default 'id'
+  isSearchable?: boolean;            // default false
+  isSelectable?: boolean;            // default false
+  searchableFields?: string[];       // default: visible column paths
+  pageSize?: number;                 // omit = no pagination
+  loading?: boolean;
+  emptyMessage?: ReactNode;          // default 'No data available'
+  errorMessage?: ReactNode;          // default 'Failed to load data'
+  stickyHeader?: boolean; striped?: boolean; bordered?: boolean;
+  virtualized?: boolean;             // height via --rlt-virtual-height (400px)
+  expandable?: { render: (row: T) => ReactNode; expandedByDefault?: boolean };
+  exportCsv?: boolean;               // filtered + sorted rows, all pages
+  className?: string;                // added to <table>
+  onSort?: (column: string, direction: 'asc' | 'desc') => void;
+  searchValue?: string;      onSearchChange?: (text: string) => void;
+  sortState?: SortState;     onSortChange?: (state: SortState) => void;
+  page?: number;             onPageChange?: (page: number) => void;      // 1-based
+  selectedRows?: T[];        onSelectionChange?: (rows: T[]) => void;
+}
+
+interface SortState { key: string; direction: 'asc' | 'desc' | 'none' }
+
+// Standalone hooks (same logic <Table> uses)
+useSort<T>(data, onSort?, sortState?, onSortChange?)        // { sortState, sortedData, handleSort, resetSort, sortSkipped }
+useSearch<T>(data, searchableFields?, searchValue?, onSearchChange?) // { searchText, filteredData, handleSearch, clearSearch, searchTruncated }
+useSelection<T>(data, rowKey, onSelectionChange?, selectedRows?)     // { selectedKeys, selectedRows, isAllSelected, isRowSelected, handleSelect, handleSelectAll, clearSelection }
+usePagination<T>(data, pageSize?, onPageChange?, page?)     // { currentPage, totalPages, paginatedData, startIndex, endIndex, totalItems, goToPage, goToNextPage, goToPrevPage, pageNumbers }
+```
+
+## Minimal correct example
+
+```tsx
+import { Table, type ColumnDef } from '@kedman1234/react-light-table';
+import '@kedman1234/react-light-table/dist/table.css';
+
+type User = { id: number; name: string; email: string };
+
+const columns: ColumnDef<User>[] = [
+  { key: 'name', path: 'name', label: 'Name', sortable: true },
+  { key: 'email', path: 'email', label: 'Email' },
+];
+
+export function Users({ users }: { users: User[] }) {
+  return <Table<User> columns={columns} data={users} rowKey="id" isSearchable pageSize={10} />;
+}
+```
+
+## Docs
+
+- [README](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/README.md): full props tables, examples, CSS variables
+- [llms-full.txt](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/llms-full.txt): this file, the README and the published TypeScript declarations in one file
+- [CHANGELOG](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/CHANGELOG.md)
+- [npm](https://www.npmjs.com/package/@kedman1234/react-light-table)

@@ -1,98 +1,271 @@
 import type React from 'react';
 
+/**
+ * Definition of one table column.
+ *
+ * @remarks
+ * `path` is read as a **flat, top-level** property: the cell value is `row[path]`.
+ * Dot paths such as `"user.name"` are not resolved (the cell renders empty, search
+ * ignores it and sorting is refused). Flatten nested data before passing it in, or
+ * read nested values inside `render`.
+ *
+ * Sorting, search and CSV export always use the raw `row[path]` value, never the
+ * output of `render` / `formatter`.
+ *
+ * @example
+ * ```tsx
+ * const columns: ColumnDef<User>[] = [
+ *   { key: 'name', path: 'name', label: 'Name', sortable: true, pin: 'left' },
+ *   { key: 'role', path: 'role', label: 'Role', render: (v) => <b>{String(v)}</b> },
+ * ];
+ * ```
+ */
 export interface ColumnDef<T = Record<string, unknown>> {
-  /** Unique key for the column */
+  /** Unique, stable identifier for the column (used for React keys and pin offsets). */
   key: string;
-  /** Property path in the data object */
+  /**
+   * Top-level property of the row object to display (`row[path]`).
+   *
+   * @remarks
+   * For a `sortable` column it must match `/^\w+$/` and must not be a
+   * prototype-access name (`__proto__`, `constructor`, `prototype`). A path that
+   * fails the check logs a console warning and the column does not sort; it never throws.
+   */
   path: keyof T & string;
-  /** Display label for the column header */
+  /** Header text. Also used as the CSV header and the column-visibility menu label. */
   label: string;
-  /** Optional CSS class name(s) for the column */
+  /**
+   * CSS class(es) applied to the column's header and body cells.
+   *
+   * @remarks
+   * The first class also produces a derived `rlt-th-<class>` / `rlt-td-<class>` class;
+   * that derived class is omitted when the value contains characters outside `[\w\s-]`.
+   */
   className?: string;
-  /** Whether this column is sortable */
+  /**
+   * Show a sort button in the header for this column.
+   * @default false
+   */
   sortable?: boolean;
-  /** Whether this column is visible (default: true) */
+  /**
+   * Initial visibility. Users can toggle it from the column-visibility menu.
+   * @default true
+   */
   isVisible?: boolean;
-  /** Pin column to the left or right edge via sticky positioning */
+  /** Pin the column to the left or right edge with sticky positioning. */
   pin?: 'left' | 'right';
-  /** Custom cell formatter */
+  /**
+   * Transform the raw value for display. Ignored when `render` is also set.
+   * @example formatter: (value) => `$${Number(value).toLocaleString()}`
+   */
   formatter?: (value: unknown, row: T) => React.ReactNode;
-  /** Custom cell renderer - takes precedence over formatter when both are present */
+  /**
+   * Full JSX cell renderer. Takes precedence over `formatter` when both are present.
+   * @example render: (value, row) => <a href={`/users/${row.id}`}>{String(value)}</a>
+   */
   render?: (value: unknown, row: T) => React.ReactNode;
 }
 
+/**
+ * Props for `<Table>`.
+ *
+ * @remarks
+ * **All processing is client-side.** Search, sort and pagination always run over
+ * the full row array the table holds (`data`, or the array fetched from `url`).
+ * Controlled props let the parent own the *state*; they do not switch the table
+ * into a server-side mode. For server-side paging, pass only the current page's
+ * rows as `data`, omit `pageSize`, and render your own pager.
+ *
+ * Controlled vs. uncontrolled: each of search (`searchValue`), sort (`sortState`),
+ * page (`page`) and selection (`selectedRows`) is controlled when its value prop is
+ * not `undefined`. A controlled dimension only changes when the parent updates the
+ * value from the paired callback.
+ */
 export interface TableProps<T = Record<string, unknown>> {
-  /** Column definitions */
+  /**
+   * Column definitions.
+   *
+   * @remarks
+   * Define them at module scope or memoize them. A new array reference resets
+   * column state, including the user's visibility toggles.
+   */
   columns: ColumnDef<T>[];
-  /** Local data array (takes priority over url) */
+  /**
+   * Local row array. When provided (even an empty array), `url` is ignored.
+   *
+   * @remarks
+   * Rows must be flat objects. Pass a stable reference (state or `useMemo`):
+   * a new array on every render re-runs search and sort.
+   */
   data?: T[];
-  /** Remote data URL */
+  /**
+   * Remote JSON endpoint, fetched when `data` is undefined and again whenever `url` changes.
+   *
+   * @remarks
+   * Deliberately constrained; when any rule fails the error state is shown:
+   * - must be an absolute URL (`https://...`); relative paths like `/api/users` are rejected
+   * - scheme must be `http:` or `https:`
+   * - plain `GET` with no custom headers or options (browser defaults apply, e.g. same-origin cookies)
+   * - response status must be 2xx
+   * - 30-second timeout
+   * - `Content-Type` must include `application/json`
+   * - body must be under 10,000,000 characters (checked after download)
+   * - parsed JSON must be a top-level array of row objects (not `{ data: [...] }`)
+   *
+   * For auth headers, envelopes, relative URLs or server-side paging,
+   * fetch in your app and pass `data` (plus `loading` while in flight).
+   */
   url?: string;
-  /** Field to use as unique row key (default: 'id') */
+  /**
+   * Row property used as the unique row identity (selection, React keys).
+   * Rows without the property fall back to an index, which is not a stable identity
+   * (it changes with sort and filter, and differs between pages), so selection breaks.
+   * Always provide a real unique key when using selection or pagination.
+   * @default 'id'
+   */
   rowKey?: keyof T & string;
-  /** Additional CSS class name(s) */
+  /**
+   * Extra CSS class(es) added to the `<table>` element.
+   * @default ''
+   */
   className?: string;
-  /** Whether the search bar is shown */
+  /**
+   * Show the toolbar with the search input. The column-visibility menu is part
+   * of this toolbar, so it only appears when `isSearchable` is true.
+   * @default false
+   */
   isSearchable?: boolean;
-  /** Whether row selection checkboxes are shown */
+  /**
+   * Show row-selection checkboxes (per row and select-all).
+   * @default false
+   */
   isSelectable?: boolean;
-  /** Which column paths to include in search (default: all string/number columns) */
+  /**
+   * Row properties to search. Only string and number values match
+   * (case-insensitive substring).
+   * @default the `path` of every visible column
+   */
   searchableFields?: string[];
-  /** Number of rows per page (default: show all) */
+  /**
+   * Rows per page. Omit (or pass `0`) to show all rows without pagination.
+   */
   pageSize?: number;
-  /** Callback when selection changes */
+  /**
+   * Called with the selected row objects whenever the selection changes. Pairs with `selectedRows`.
+   *
+   * @remarks
+   * The payload only contains selected rows that match the current search. A selection
+   * hidden by an active search is dropped from the payload (and, when controlled, from
+   * your state) on the next selection change.
+   */
   onSelectionChange?: (selectedRows: T[]) => void;
-  /** Callback when sort changes */
+  /** Called with the column path and new direction when the user sorts. See also `onSortChange`. */
   onSort?: (column: string, direction: 'asc' | 'desc') => void;
-  /** Callback when page changes */
+  /** Called with the new 1-based page number. Pairs with `page`. */
   onPageChange?: (page: number) => void;
-  /** External loading control */
+  /**
+   * Force the loading state (e.g. while your own fetch is in flight).
+   * @default false
+   */
   loading?: boolean;
-  /** Message shown when data is empty */
+  /**
+   * Content shown when the source data is empty.
+   * @default 'No data available'
+   */
   emptyMessage?: string | React.ReactNode;
-  /** Message shown on fetch error */
+  /**
+   * Content shown when the `url` fetch fails.
+   * @default 'Failed to load data'
+   */
   errorMessage?: string | React.ReactNode;
-  /** Whether to use sticky header */
+  /**
+   * Keep the header visible while the table scrolls.
+   * @default false
+   */
   stickyHeader?: boolean;
-  /** Whether to use striped rows */
+  /**
+   * Alternate row background colors.
+   * @default false
+   */
   striped?: boolean;
-  /** Whether to show borders */
+  /**
+   * Draw cell borders.
+   * @default false
+   */
   bordered?: boolean;
-  /** Whether to enable row virtualization (renders only visible rows + 10 buffer rows) */
+  /**
+   * Render only the visible rows plus a 10-row buffer inside a scroll container.
+   *
+   * @remarks
+   * The container height comes from the `--rlt-virtual-height` CSS variable (default `400px`).
+   * @default false
+   */
   virtualized?: boolean;
-  /** Expandable row renderer and default expansion behavior */
+  /**
+   * Make rows expandable; `render` returns the content of a full-width sub-row.
+   * @example expandable={{ render: (row) => <Details user={row} />, expandedByDefault: false }}
+   */
   expandable?: {
     render: (row: T) => React.ReactNode;
     expandedByDefault?: boolean;
   };
-  /** Whether to show an Export CSV button for the current filtered+sorted dataset */
+  /**
+   * Show an "Export CSV" button that downloads the current filtered and sorted
+   * rows (all pages, visible columns).
+   *
+   * @remarks
+   * Exports `row[path]`, not `render`/`formatter` output. Values are sanitized against
+   * spreadsheet formula injection: newlines become spaces and leading `=`, `+`, `-`, `@`
+   * are stripped, so a negative number such as `-5` exports as `5`.
+   * @default false
+   */
   exportCsv?: boolean;
 
   // Controlled search
-  /** Controlled search text. When provided the component is search-controlled. */
+  /** Controlled search text. When not `undefined`, search is controlled; update it from `onSearchChange`. */
   searchValue?: string;
-  /** Called when the user changes the search input (controlled and uncontrolled). */
+  /** Called with the new text on every search input change (controlled and uncontrolled). */
   onSearchChange?: (text: string) => void;
 
   // Controlled sort
-  /** Controlled sort state. When provided the component is sort-controlled. */
+  /**
+   * Controlled sort state. When not `undefined`, sort is controlled; update it from `onSortChange`.
+   * Use `{ key: '', direction: 'none' }` for "unsorted".
+   */
   sortState?: SortState;
-  /** Called with the new SortState whenever the user clicks a sort button. */
+  /** Called with the new {@link SortState} whenever the user clicks a sort button. */
   onSortChange?: (state: SortState) => void;
 
   // Controlled page
-  /** Controlled current page (1-based). When provided the component is page-controlled. */
+  /**
+   * Controlled current page (1-based). When not `undefined`, paging is controlled; update it from `onPageChange`.
+   * Values outside `1..totalPages` are clamped, where `totalPages` is computed from the rows the table holds.
+   */
   page?: number;
   // onPageChange already exists and doubles as the controlled change handler.
 
   // Controlled selection
-  /** Controlled selected rows. When provided the component is selection-controlled. */
+  /**
+   * Controlled selected rows, matched to table rows by `rowKey`. When not `undefined`,
+   * selection is controlled; update it from `onSelectionChange`.
+   */
   selectedRows?: T[];
   // onSelectionChange already exists and doubles as the controlled change handler.
 }
 
+/**
+ * Sort state used by `sortState` / `onSortChange` and `useSort`.
+ *
+ * @example
+ * ```ts
+ * const unsorted: SortState = { key: '', direction: 'none' };
+ * const byName: SortState = { key: 'name', direction: 'asc' };
+ * ```
+ */
 export interface SortState {
+  /** Column `path` being sorted, or `''` when unsorted. */
   key: string;
+  /** Sort direction. `'none'` means unsorted. */
   direction: 'asc' | 'desc' | 'none';
 }
 

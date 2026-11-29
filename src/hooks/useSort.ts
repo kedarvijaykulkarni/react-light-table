@@ -22,6 +22,29 @@ const SORT_KEY_DENYLIST = /^(__|prototype$|constructor$)/;
 /** Maximum dataset size before sort is skipped to prevent UI freeze (DoS guard - CWE-400) */
 export const MAX_SORTABLE_ROWS = 100_000;
 
+/**
+ * Sort state and sorted rows, as used inside `<Table>`. Usable on its own for custom tables.
+ *
+ * @param data - Rows to sort. Not mutated; a sorted copy is returned.
+ * @param onSort - Optional `(column, direction)` callback fired on every sort change.
+ * @param controlledState - Controlled {@link SortState}; when not `undefined` the hook is controlled.
+ * @param onSortChange - Called with the next {@link SortState}.
+ * @returns `sortState`, `sortedData`, `handleSort(key)`, `resetSort()` and `sortSkipped`.
+ *
+ * @remarks
+ * - `handleSort(key)` cycles `asc` then `desc`. Keys must match `/^\w+$/` and not be
+ *   prototype-access names; other keys log a warning and are ignored.
+ * - Values are compared numerically when both are numeric, otherwise as
+ *   case-insensitive strings; `null`/`undefined` sort last; objects compare as `''`.
+ * - Above {@link MAX_SORTABLE_ROWS} (100,000) rows the data is returned unsorted and
+ *   `sortSkipped` is `true`.
+ *
+ * @example
+ * ```ts
+ * const { sortedData, sortState, handleSort } = useSort(rows);
+ * handleSort('name'); // asc, call again for desc
+ * ```
+ */
 export function useSort<T extends Record<string, unknown>>(
   data: T[],
   onSort?: (column: string, direction: 'asc' | 'desc') => void,

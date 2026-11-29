@@ -80,6 +80,32 @@ function mergeStyles(...styles: Array<React.CSSProperties | undefined>): React.C
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+/**
+ * Accessible React data table with client-side search, sort, pagination, row
+ * selection, column visibility, pinning, resizing, row expansion, virtualization
+ * and CSV export.
+ *
+ * @remarks
+ * - Import the stylesheet once: `import '@kedman1234/react-light-table/dist/table.css'`.
+ * - Rows are flat objects; `ColumnDef.path` is a top-level property (`row[path]`).
+ * - Every feature runs client-side over the rows the table holds; see {@link TableProps}.
+ * - The bundle has no `'use client'` directive: in the Next.js App Router, render it
+ *   from a file that starts with `'use client'`.
+ *
+ * @example
+ * ```tsx
+ * import { Table, type ColumnDef } from '@kedman1234/react-light-table';
+ * import '@kedman1234/react-light-table/dist/table.css';
+ *
+ * type User = { id: number; name: string; age: number };
+ * const columns: ColumnDef<User>[] = [
+ *   { key: 'name', path: 'name', label: 'Name', sortable: true },
+ *   { key: 'age', path: 'age', label: 'Age', sortable: true },
+ * ];
+ *
+ * <Table<User> columns={columns} data={users} rowKey="id" isSearchable pageSize={10} />;
+ * ```
+ */
 function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.JSX.Element {
   const {
     columns,

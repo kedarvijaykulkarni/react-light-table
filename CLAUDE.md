@@ -6,13 +6,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `@kedman1234/react-light-table` is a zero-dependency React table component library (TypeScript-first) published to npm. It supports search, sorting, pagination, row selection, column visibility toggling, remote data fetching, row virtualization, column pinning, controlled props, custom cell rendering, row expansion, column resizing, CSV export, and keyboard grid navigation. The library has strong security hardening built in (SSRF, ReDoS, prototype pollution, CSS injection protections).
 
-Published package names: `react-light-table` and `@kedman1234/react-light-table` (scoped).
+Published package name: `@kedman1234/react-light-table` (scoped). The unscoped `react-light-table` on npm belongs to a different author; never reference it.
 
 Current package metadata:
 - `package.json` name: `@kedman1234/react-light-table`
-- Current version: `2.2.2`
+- Current version: `2.3.0`
 - Peer dependencies: `react >=18.0.0`, `react-dom >=18.0.0`
 - Local dev/test stack currently uses React 19, TypeScript 6, Rollup 4, Vite 6, and Vitest 4.
+
+## Consumer Usage Rules vs. Contributor Rules
+
+This file is for **contributors** changing the library. Rules for **consumers** (and LLMs generating usage code) live in `llms.txt` and the README's "LLM & Developer Guardrails" section. When you change public behavior (props, defaults, limits, the `url` fetch rules, CSS path, exports), update `llms.txt`, the README guardrails and the JSDoc in `Table.types.ts`/hooks in the same PR, then run `npm run build && npm run docs:llms`.
+
+`guide/` holds internal publishing notes and agent prompts. It is stale (wrong package names, `dist/index.css`) and is deliberately **not** included in `llms-full.txt`.
 
 ## Work Tracking (read before starting any issue)
 
@@ -48,9 +54,10 @@ npm run test:watch    # Run tests in watch mode
 npm run test:coverage # Generate coverage report (v8)
 npm run lint          # Type-check with tsc --noEmit (no emission)
 npm run clean         # Remove dist/
+npm run docs:llms     # Regenerate llms-full.txt + demo/public copies (needs a prior build)
 ```
 
-Pre-publish: `npm run lint && npm run test && npm run build` runs automatically via `prepublishOnly`.
+Pre-publish: `npm run lint && npm run test && npm run build && npm run docs:llms` runs automatically via `prepublishOnly`.
 
 ## Architecture
 

@@ -1,7 +1,7 @@
 {
   "name": "@kedman1234/react-light-table",
-  "version": "2.2.2",
-  "description": "A lightweight, accessible, sortable, searchable, and selectable React table component for any dataset",
+  "version": "2.3.0",
+  "description": "Lightweight, zero-dependency, accessible React & TypeScript table component with sorting, search, pinning, virtualization, and CSV export.",
   "author": "kedarvijaykulkarni",
   "contributors": [
     {
@@ -14,10 +14,23 @@
   "main": "dist/index.js",
   "module": "dist/index.esm.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.esm.js",
+      "require": "./dist/index.js"
+    },
+    "./dist/table.css": "./dist/table.css",
+    "./styles.css": "./dist/table.css",
+    "./llms.txt": "./llms.txt",
+    "./package.json": "./package.json",
+    "./dist/*": "./dist/*"
+  },
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "sideEffects": [
     "**/*.css"
@@ -26,15 +39,15 @@
     "react",
     "table",
     "data-table",
-    "sortable",
-    "searchable",
-    "selectable",
-    "pagination",
-    "accessible",
-    "lightweight",
+    "datagrid",
     "typescript",
+    "virtualized-table",
+    "sortable-table",
+    "accessible",
     "react-component",
-    "ui"
+    "lightweight",
+    "pagination",
+    "csv-export"
   ],
   "repository": {
     "type": "git",
@@ -75,7 +88,8 @@
     "test:coverage": "vitest run --coverage",
     "dev": "vite demo",
     "lint": "tsc --noEmit",
-    "prepublishOnly": "npm run lint && npm run test && npm run build",
-    "clean": "rimraf dist"
+    "prepublishOnly": "npm run lint && npm run test && npm run build && npm run docs:llms",
+    "clean": "rimraf dist",
+    "docs:llms": "node scripts/build-llms.mjs"
   }
 }

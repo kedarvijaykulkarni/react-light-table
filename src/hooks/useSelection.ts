@@ -29,6 +29,27 @@ function safeRowKey<T extends Record<string, unknown>>(
   return String(item[rowKey]);
 }
 
+/**
+ * Row selection keyed by `rowKey`, as used inside `<Table>`.
+ *
+ * @param data - Selectable rows.
+ * @param rowKey - Row property that uniquely identifies a row. Rows without it fall back to their index.
+ * @param onSelectionChange - Called with the selected row objects after each change.
+ * @param controlledSelectedRows - Controlled selected rows; when not `undefined` the hook is controlled.
+ * @returns `selectedKeys`, `selectedRows`, `isAllSelected`, `isRowSelected(key)`,
+ *   `handleSelect(key)`, `handleSelectAll(keys)` and `clearSelection()`.
+ *
+ * @remarks
+ * Keys are compared as strings (`String(row[rowKey])`). `handleSelectAll` toggles:
+ * when every given key is already selected it clears the selection.
+ * `handleSelectAll` ignores keys longer than 512 characters.
+ *
+ * @example
+ * ```ts
+ * const { isRowSelected, handleSelect, selectedRows } = useSelection(rows, 'id', setSelected);
+ * handleSelect(String(rows[0].id));
+ * ```
+ */
 export function useSelection<T extends Record<string, unknown>>(
   data: T[],
   rowKey: string,

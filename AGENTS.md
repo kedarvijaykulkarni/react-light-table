@@ -20,7 +20,12 @@ npm run test      # vitest run
 npm run build     # rollup -> dist/
 npx vitest run -t "name substring"   # single test
 npx vitest run --coverage
+npm run docs:llms # after build: regenerate llms-full.txt and demo/public copies
 ```
+
+## Consumer docs vs. contributor docs
+
+`AGENTS.md`/`CLAUDE.md` are for contributors. Usage rules for library consumers are in `llms.txt` and the README guardrails section. A change to public behavior must update `llms.txt`, the README guardrails and the JSDoc in the same PR. Do not add `guide/` content to `llms-full.txt`; it is internal and stale.
 
 ## Coding rules (Karpathy guidelines)
 

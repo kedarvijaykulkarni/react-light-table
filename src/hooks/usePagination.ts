@@ -13,6 +13,25 @@ interface UsePaginationResult<T> {
   pageNumbers: number[];
 }
 
+/**
+ * Client-side pagination, as used inside `<Table>`.
+ *
+ * @param data - All rows; the hook slices out the current page.
+ * @param pageSize - Rows per page. `undefined` or `<= 0` disables paging (one page with all rows).
+ * @param onPageChange - Called with the new 1-based page.
+ * @param controlledPage - Controlled 1-based page; when not `undefined` the hook is controlled.
+ * @returns `currentPage`, `totalPages`, `paginatedData`, `startIndex`/`endIndex`
+ *   (1-based, inclusive; `startIndex` is `0` when empty or when paging is disabled), `totalItems`, `goToPage`, `goToNextPage`,
+ *   `goToPrevPage` and `pageNumbers` (up to 5 page numbers around the current page).
+ *
+ * @remarks
+ * Requested pages are clamped to `1..totalPages`.
+ *
+ * @example
+ * ```ts
+ * const { paginatedData, currentPage, totalPages, goToNextPage } = usePagination(rows, 20);
+ * ```
+ */
 export function usePagination<T>(
   data: T[],
   pageSize?: number,

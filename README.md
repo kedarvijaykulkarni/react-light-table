@@ -4,7 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 
-A lightweight, accessible, sortable, searchable, and selectable React table component for any dataset. Built with TypeScript, zero dependencies beyond React.
+Lightweight, zero-dependency, accessible React & TypeScript table component with sorting, search, pinning, virtualization, and CSV export.
+
+> Using an AI coding assistant? Point it at [`llms.txt`](llms.txt) (also shipped in the npm package as `@kedman1234/react-light-table/llms.txt`). [`llms-full.txt`](llms-full.txt) adds this README and the full type declarations.
 
 ## Features
 
@@ -31,22 +33,38 @@ npm install @kedman1234/react-light-table
 
 **Note:** `react` (>=18.0.0) and `react-dom` (>=18.0.0) are required as peer dependencies.
 
+## LLM & Developer Guardrails (Common Pitfalls)
+
+These rules come from the source code. Code that breaks them compiles but misbehaves.
+
+1. **Import the CSS once.** Use `import "@kedman1234/react-light-table/dist/table.css"` (or the alias `@kedman1234/react-light-table/styles.css`). Without it the table is unstyled. There is no `dist/index.css`.
+2. **Use named imports.** `import { Table } from "@kedman1234/react-light-table"`. The package has no default export.
+3. **`path` is a flat key.** Cells read `row[path]`. Dot paths such as `"user.name"` render empty, are not searched, and cannot be sorted. Flatten your data, or read nested values in `render`. Sortable paths must match `/^\w+$/`.
+4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, under 10 MB, within 30 s, with a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
+5. **Everything is client-side.** Search, sort and pagination run over the rows the table holds. Controlled props hand the *state* to you. They do not turn on a server-side mode. For server-side paging, pass one page as `data`, omit `pageSize`, and render your own pager.
+6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
+7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. Without one, rows fall back to an index that differs between pages, so selection breaks. `onSelectionChange` only receives selected rows that match the current search.
+8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
+9. **Row types:** use `type Row = { ... }` rather than `interface Row { ... }`, because `T` must satisfy `Record<string, unknown>`.
+10. **Next.js App Router:** render `<Table>` from a file that starts with `"use client"`.
+11. **The column-visibility menu needs `isSearchable`.** The menu lives in the search toolbar.
+
 ## Quick Start
 
 ### With Local Data
 
 ```tsx
-import { Table } from "@kedman1234/react-light-table";
+import { Table, type ColumnDef } from "@kedman1234/react-light-table";
 import "@kedman1234/react-light-table/dist/table.css";
 
-interface User {
+type User = {
   id: number;
   name: string;
   email: string;
   age: number;
-}
+};
 
-const columns = [
+const columns: ColumnDef<User>[] = [
   { key: "name", path: "name", label: "Name", sortable: true },
   { key: "email", path: "email", label: "Email", sortable: true },
   { key: "age", path: "age", label: "Age", sortable: true },
@@ -88,13 +106,15 @@ function App() {
 
 The built-in fetch is deliberately constrained. If any of these do not hold it renders the error state instead of data:
 
+- must be an absolute URL; relative paths such as `/api/users` are rejected
 - scheme must be `http:` or `https:` (SSRF guard)
 - 30-second timeout (`AbortController`)
+- response status must be 2xx
 - response `Content-Type` must include `application/json`
-- response body must be under 10 MB
+- response body must be under 10,000,000 characters (checked after download)
 - parsed JSON must be a top-level array
 
-For authenticated APIs, proxies, or non-array payloads, fetch in your app and pass `data` instead.
+For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in your app and pass `data` instead.
 
 ## API Reference
 
@@ -106,8 +126,8 @@ For authenticated APIs, proxies, or non-array payloads, fetch in your app and pa
 | `data` | `T[]` | - | Local data array (takes priority over `url`) |
 | `url` | `string` | - | Remote data URL (triggers fetch) |
 | `rowKey` | `keyof T & string` | `'id'` | Field to use as unique row identifier |
-| `className` | `string` | `''` | Additional CSS class(es) for the table |
-| `isSearchable` | `boolean` | `false` | Show search input |
+| `className` | `string` | `''` | Additional CSS class(es) for the `<table>` element |
+| `isSearchable` | `boolean` | `false` | Show the toolbar with the search input and column-visibility menu |
 | `isSelectable` | `boolean` | `false` | Show selection checkboxes |
 | `searchableFields` | `string[]` | all visible columns | Which column paths to search |
 | `pageSize` | `number` | - | Rows per page (omit to show all) |
@@ -140,11 +160,11 @@ For authenticated APIs, proxies, or non-array payloads, fetch in your app and pa
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `key` | `string` | Yes | Unique column identifier |
-| `path` | `keyof T & string` | Yes | Data object property to display |
+| `path` | `keyof T & string` | Yes | Top-level row property to display (`row[path]`; no dot paths) |
 | `label` | `string` | Yes | Column header text |
 | `sortable` | `boolean` | No | Enable sorting for this column |
 | `isVisible` | `boolean` | No | Initial visibility (default: `true`) |
-| `className` | `string` | No | CSS class for column cells |
+| `className` | `string` | No | CSS class(es) for the column's header and body cells |
 | `pin` | `'left' \| 'right'` | No | Pin column to the left or right edge |
 | `formatter` | `(value, row) => ReactNode` | No | Simple cell transform (string/number output) |
 | `render` | `(value, row) => ReactNode` | No | Full JSX cell renderer - takes precedence over `formatter` |
@@ -247,7 +267,7 @@ Control the visible container height via CSS:
 
 ### Controlled Props
 
-Take full ownership of search, sort, page, and selection - useful for URL-synced tables or server-side data:
+Take full ownership of search, sort, page, and selection. This is useful for URL-synced state or for persisting state. The table still filters, sorts and paginates the `data` you pass, client-side:
 
 ```tsx
 import { useState } from "react";
@@ -281,6 +301,90 @@ function MyTable() {
 ```
 
 Each controlled dimension is independent - you can control just `searchValue` and leave the rest uncontrolled.
+
+### Complete Example (sort, search, pagination, pinning, `render`, controlled state)
+
+```tsx
+import { useMemo, useState } from "react";
+import { Table, type ColumnDef, type SortState } from "@kedman1234/react-light-table";
+import "@kedman1234/react-light-table/dist/table.css";
+
+type Employee = {
+  id: number;
+  name: string;
+  department: string;
+  salary: number;
+  status: "active" | "inactive";
+};
+
+const columns: ColumnDef<Employee>[] = [
+  { key: "id", path: "id", label: "ID", sortable: true, pin: "left" },
+  { key: "name", path: "name", label: "Name", sortable: true, pin: "left" },
+  { key: "department", path: "department", label: "Department", sortable: true },
+  {
+    key: "salary",
+    path: "salary",
+    label: "Salary",
+    sortable: true, // sorts on the raw number, not the formatted text
+    formatter: (value) => `$${Number(value).toLocaleString()}`,
+  },
+  {
+    key: "status",
+    path: "status",
+    label: "Status",
+    pin: "right",
+    render: (value) => (
+      <span style={{ color: value === "active" ? "green" : "gray", fontWeight: 600 }}>
+        {String(value)}
+      </span>
+    ),
+  },
+];
+
+export function EmployeeTable({ employees }: { employees: Employee[] }) {
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SortState>({ key: "name", direction: "asc" });
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<Employee[]>([]);
+
+  // Go back to page 1 when the query changes
+  const handleSearch = (text: string) => {
+    setSearch(text);
+    setPage(1);
+  };
+
+  // Note: onSelectionChange only receives selected rows that match the current search.
+  const payroll = useMemo(() => selected.reduce((sum, e) => sum + e.salary, 0), [selected]);
+
+  return (
+    <>
+      <p>
+        {selected.length} selected, payroll ${payroll.toLocaleString()}
+      </p>
+      <Table<Employee>
+        columns={columns}
+        data={employees}
+        rowKey="id"
+        isSearchable
+        isSelectable
+        pageSize={20}
+        bordered
+        striped
+        stickyHeader
+        searchValue={search}
+        onSearchChange={handleSearch}
+        sortState={sort}
+        onSortChange={setSort}
+        page={page}
+        onPageChange={setPage}
+        selectedRows={selected}
+        onSelectionChange={setSelected}
+        emptyMessage="No employees"
+      />
+    </>
+  );
+}
+```
 
 ### Row Expansion
 

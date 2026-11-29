@@ -10,7 +10,7 @@ code package.json    # or: vim package.json / nano package.json
 ```json
 {
   "name": "@kedman1234/react-light-table",
-  "version": "2.1.1"
+  "version": "2.3.0"
 }
 ```
 
@@ -31,7 +31,7 @@ expected output
 ```bash
 PS D:\work\react-light-table> npm run build
 
-> @kedman1234/react-light-table@2.1.1 build
+> @kedman1234/react-light-table@2.3.0 build
 > rollup -c
 
 
@@ -53,7 +53,7 @@ This prints the list of files that would go into the tarball without actually cr
 
 ```bash
 npm notice
-npm notice package: @kedman1234/react-light-table@2.1.1
+npm notice package: @kedman1234/react-light-table@2.3.0
 npm notice Tarball Contents
 npm notice 1.1kB LICENSE
 npm notice 13.4kB README.md
@@ -75,15 +75,15 @@ npm notice 854B dist/utils/helpers.d.ts
 npm notice 2.3kB package.json
 npm notice Tarball Details
 npm notice name: @kedman1234/react-light-table
-npm notice version: 2.1.1
-npm notice filename: kedman1234-react-light-table-2.1.1.tgz
+npm notice version: 2.3.0
+npm notice filename: kedman1234-react-light-table-2.3.0.tgz
 npm notice package size: 33.3 kB
 npm notice unpacked size: 123.5 kB
 npm notice shasum: eed1e49c787fa8830be030beb534e1c000ef9aba
 npm notice integrity: sha512-NKpaYa9DFX6tL[...]wCgXS9FuOJVtA==
 npm notice total files: 18
 npm notice
-kedman1234-react-light-table-2.1.1.tgz
+kedman1234-react-light-table-2.3.0.tgz
 ```
 
 ### 2b. Create the Actual Tarball
@@ -92,7 +92,7 @@ kedman1234-react-light-table-2.1.1.tgz
 npm pack
 ```
 
-This creates a `.tgz` file like `kedman1234-react-light-table-2.1.1.tgz`. You can open it to inspect:
+This creates a `.tgz` file like `kedman1234-react-light-table-2.3.0.tgz`. You can open it to inspect:
 
 ```bash
 npm notice 8.5kB dist/table.css
@@ -103,19 +103,19 @@ npm notice 854B dist/utils/helpers.d.ts
 npm notice 2.3kB package.json
 npm notice Tarball Details
 npm notice name: @kedman1234/react-light-table
-npm notice version: 2.1.1
-npm notice filename: kedman1234-react-light-table-2.1.1.tgz
+npm notice version: 2.3.0
+npm notice filename: kedman1234-react-light-table-2.3.0.tgz
 npm notice package size: 33.3 kB
 npm notice unpacked size: 123.5 kB
 npm notice shasum: eed1e49c787fa8830be030beb534e1c000ef9aba
 npm notice integrity: sha512-NKpaYa9DFX6tL[...]wCgXS9FuOJVtA==
 npm notice total files: 18
 npm notice
-kedman1234-react-light-table-2.1.1.tgz
+kedman1234-react-light-table-2.3.0.tgz
 ```
 
 ```bash
-tar -tzf kedman1234-react-light-table-2.1.1.tgz
+tar -tzf kedman1234-react-light-table-2.3.0.tgz
 ```
 
 ## STEP 9 - Log In to npm from Terminal
@@ -162,9 +162,9 @@ npm config set registry https://registry.npmjs.org/
 cd /path/to/react-light-table
 
 git add .
-git commit -m "feat: prepare v2.1.1 for npm publish"
-git tag v2.1.1
-git push origin develop --tags
+git commit -m "feat: prepare v2.3.0 for npm publish"
+git tag v2.3.0
+git push origin master --tags
 ```
 
 ### 10b. Publish

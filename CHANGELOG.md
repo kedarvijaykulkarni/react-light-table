@@ -54,6 +54,14 @@ changes; the new `exports` map keeps every previous import path working.
   in an unpatched `deepmerge`. The published bundle has no runtime dependencies
   and was never affected.
 
+## 2.2.1 - 2026-10-04
+
+### Security
+
+- Bumped dev dependencies (vitest, @vitest/coverage-v8 and transitive deps) to
+  close 10 `npm audit` advisories in vitest/mocker, browserslist, postcss, nanoid,
+  svgo and colord. Dev tooling only; the published bundle was not affected.
+
 ## 2.2.0
 
 Accessibility, theming and robustness fixes driven by defects found while

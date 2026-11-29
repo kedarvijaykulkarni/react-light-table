@@ -2042,12 +2042,54 @@ describe('Priority 2 developer experience features', () => {
 
     const csv = String(blobSpy.mock.calls[0][0][0]);
     expect(csv).toContain('Name,Age,Email,City');
-    expect(csv).toContain('Bob,25,bob@test.com,London');
-    expect(csv).not.toContain('+Bob');
-    expect(csv).not.toContain('=Alice');
+    expect(csv).toContain("'+Bob,25,bob@test.com,London");
+    expect(csv).not.toContain('Alice');
     expect(createObjectURL).toHaveBeenCalled();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:table-csv');
     expect(clickSpy).toHaveBeenCalled();
+  });
+
+  // #16: OWASP CSV-injection policy. Never delete characters; prefix risky cells with '.
+  it.each([
+    ['negative integer', '-125', '-125'],
+    ['negative decimal', '-3.5', '-3.5'],
+    ['plain text', 'Alice', 'Alice'],
+    ['leading =', '=1+1', "'=1+1"],
+    ['leading +', '+Bob', "'+Bob"],
+    ['leading - formula', '-1+1', "'-1+1"],
+    ['leading @', '@SUM(A1)', "'@SUM(A1)"],
+    ['tab-prefixed formula', '\t=cmd', "'\t=cmd"],
+    ['space-prefixed formula', ' =1+1', "' =1+1"],
+    ['CR-prefixed formula', '\r=cmd', "' =cmd"],
+    ['comma is quoted', 'a,b', '"a,b"'],
+    ['quote is escaped', 'say "hi"', '"say ""hi"""'],
+    ['quoted formula', '=HYPERLINK("x")', '"\'=HYPERLINK(""x"")"'],
+  ])('CSV export: %s', async (_label, input, expected) => {
+    const user = userEvent.setup();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const OriginalBlob = globalThis.Blob;
+    const blobSpy = vi.fn();
+    class MockBlob extends OriginalBlob {
+      constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+        blobSpy(parts, options);
+        super(parts, options);
+      }
+    }
+    vi.stubGlobal('Blob', MockBlob);
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+
+    render(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        data={[{ id: 1, name: input, age: -7, email: 'e@test.com', city: 'X' }]}
+        rowKey="id"
+        exportCsv
+      />
+    );
+    await user.click(screen.getByLabelText('Export table data to CSV'));
+
+    const dataLine = String(blobSpy.mock.calls[0][0][0]).split('\r\n')[1];
+    expect(dataLine).toBe(`${expected},-7,e@test.com,X`);
   });
 
   it('moves focus between grid cells with arrow keys', () => {

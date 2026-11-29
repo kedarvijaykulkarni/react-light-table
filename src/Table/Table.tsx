@@ -60,11 +60,19 @@ function ExpandIcon({ expanded }: { expanded: boolean }): React.JSX.Element {
   );
 }
 
+/** Cells a spreadsheet could evaluate as a formula (OWASP CSV injection), optionally after leading whitespace. */
+const CSV_FORMULA_PREFIX = /^(?:[\t\r]|\s*[=+\-@])/;
+/** Plain numbers such as -125 or -3.5 are data, not formulas, and must round-trip unchanged. */
+const CSV_PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+
 function sanitizeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
   let text = String(value).replace(/\r?\n|\r/g, ' ');
-  text = text.replace(/^[=+\-@]+/, '');
-  if (/[",\n]/.test(text)) {
+  // Neutralize instead of deleting characters, so no data is lost (#16).
+  if (CSV_FORMULA_PREFIX.test(text) && !CSV_PLAIN_NUMBER.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\n\r]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
   return text;

@@ -2458,4 +2458,46 @@ describe('Remote fetch invariants (#14)', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
     }, { timeout: 20_000 });
   }, 30_000);
+
+  // -- [19] local data replaces a failed or in-flight URL fetch --
+
+  it('shows local data after a failed URL fetch', async () => {
+    mockFetchError('Network error');
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/fail" rowKey="id" />
+    );
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+
+    rerender(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        url="https://api.example.com/fail"
+        data={TEST_DATA}
+        rowKey="id"
+      />
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+  });
+
+  it('shows local data and aborts when data replaces an in-flight URL fetch', async () => {
+    const signals = mockPendingFetch();
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/slow" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    rerender(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        url="https://api.example.com/slow"
+        data={TEST_DATA}
+        rowKey="id"
+      />
+    );
+    expect(signals[0].aborted).toBe(true);
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+  });
 });

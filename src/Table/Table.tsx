@@ -172,7 +172,12 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (dataProp !== undefined || !url) return;
+    if (dataProp !== undefined || !url) {
+      // No remote fetch: drop any error/loading left by an earlier URL request.
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
 
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -291,7 +296,9 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
   }, [url, dataProp]);
 
   const sourceData: T[] = dataProp !== undefined ? dataProp : fetchedData;
-  const showLoading = externalLoading || isLoading;
+  // Local data wins over remote fetch state, so stale state never hides it.
+  const showLoading = externalLoading || (dataProp === undefined && isLoading);
+  const fetchError = dataProp === undefined ? error : null;
 
   const virtualScrollRef = useRef<HTMLDivElement>(null);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
@@ -905,12 +912,12 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
     );
   }
 
-  if (error) {
+  if (fetchError) {
     return (
       <div className="rlt-state-container rlt-error" role="alert">
         {typeof errorMessage === 'string' ? errorMessage : errorMessage}
         {typeof errorMessage === 'string' && (
-          <span style={{ marginLeft: 8, fontSize: '0.85em', opacity: 0.7 }}>({error})</span>
+          <span style={{ marginLeft: 8, fontSize: '0.85em', opacity: 0.7 }}>({fetchError})</span>
         )}
       </div>
     );
@@ -1052,7 +1059,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         </p>
       )}
 
-      {sourceData.length === 0 && !showLoading && !error ? (
+      {sourceData.length === 0 && !showLoading && !fetchError ? (
         <div className="rlt-state-container rlt-empty" role="status">
           {emptyMessage}
         </div>

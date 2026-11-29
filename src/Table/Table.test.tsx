@@ -2267,3 +2267,82 @@ describe('Target size — WCAG 2.5.8 (F6)', () => {
     expect(rule).not.toMatch(/padding:\s*12px 0;/);
   });
 });
+
+// --------------------------------
+// REMOTE FETCH INVARIANTS (#14)
+// --------------------------------
+
+describe('Remote fetch invariants (#14)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const JSON_HEADERS = {
+    get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+  };
+
+  /** fetch mock that never resolves and records each call's AbortSignal. */
+  function mockPendingFetch(): AbortSignal[] {
+    const signals: AbortSignal[] = [];
+    global.fetch = vi.fn().mockImplementation(
+      (_url: string, opts?: RequestInit) =>
+        new Promise(() => {
+          if (opts?.signal) signals.push(opts.signal);
+        })
+    );
+    return signals;
+  }
+
+  // -- [4] abort on cleanup + timeout covers the body --
+
+  it('aborts the in-flight request on unmount', async () => {
+    const signals = mockPendingFetch();
+    const { unmount } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0].aborted).toBe(false);
+    unmount();
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it('aborts the previous request when url changes', async () => {
+    const signals = mockPendingFetch();
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  it('times out when headers arrive but the body stalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => new Promise<string>(() => {}), // body never arrives
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/stall" rowKey="id" />
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    vi.advanceTimersByTime(31_000);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Request timed out');
+    }, { timeout: 5_000 });
+  }, 10_000);
+});

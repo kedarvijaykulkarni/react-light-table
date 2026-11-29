@@ -176,6 +176,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
 
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
 
     async function fetchData(): Promise<void> {
       setIsLoading(true);
@@ -199,12 +200,19 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         return;
       }
 
-      const controller = new AbortController();
       timeoutId = setTimeout(() => controller.abort(), 30_000);
+      // Rejects on abort so body reads that ignore the signal still end at the timeout.
+      const aborted = new Promise<never>((_resolve, reject) => {
+        controller.signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+          { once: true }
+        );
+      });
+      aborted.catch(() => {});
 
       try {
         const response = await fetch(url as string, { signal: controller.signal });
-        clearTimeout(timeoutId);
 
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -215,7 +223,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
           throw new Error('Invalid response content type');
         }
 
-        const text = await response.text();
+        const text = await Promise.race([response.text(), aborted]);
         if (text.length > 10_000_000) {
           throw new Error('Response too large');
         }
@@ -229,7 +237,6 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
           setFetchedData((json as T[]).map((item) => ({ ...item })));
         }
       } catch (err: unknown) {
-        clearTimeout(timeoutId);
         if (!cancelled) {
           if (err instanceof DOMException && err.name === 'AbortError') {
             setError('Request timed out');
@@ -238,6 +245,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
           }
         }
       } finally {
+        clearTimeout(timeoutId);
         if (!cancelled) setIsLoading(false);
       }
     }
@@ -247,6 +255,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
     return () => {
       cancelled = true;
       clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [url, dataProp]);
 

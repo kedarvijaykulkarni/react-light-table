@@ -36,17 +36,17 @@ npm install @kedman1234/react-light-table
    - `useSearch` ignores queries longer than 200 characters and returns all rows.
    - Search matches only string and number cells, case-insensitive substring.
    - Sort, search and CSV export use `row[path]`, not the `render`/`formatter` output.
-   - CSV export strips leading `= + - @` (formula-injection guard), so `-5` exports as `5`.
+   - CSV export prefixes cells that start with `= + - @`, a tab or a CR with `'` (formula-injection guard). Plain numbers such as `-5` are exported unchanged.
 
    `<Table>` shows a visible notice when a limit applies.
 11. **`isSearchable` also controls the column-visibility menu.** The menu lives in the search toolbar.
-12. **Next.js App Router:** the bundle has no `'use client'` directive. Render `<Table>` from a file that starts with `'use client'`.
-13. **Generic row types:** `T` must satisfy `Record<string, unknown>`. Declare rows with `type User = {...}` rather than `interface User {...}`, which fails with TS2344 under strict settings.
+12. **Next.js App Router:** the bundles start with `'use client'`, so `<Table>` can be imported directly from a Server Component page.
+13. **Row types:** `T` is any object type. Both `interface` and `type` work, and `path`, `rowKey` and `searchableFields` are checked against its keys.
 
 ## Core API
 
 ```ts
-function Table<T extends Record<string, unknown>>(props: TableProps<T>): JSX.Element;
+function Table<T extends object>(props: TableProps<T>): JSX.Element;
 
 interface ColumnDef<T> {
   key: string;                       // unique column id
@@ -67,7 +67,7 @@ interface TableProps<T> {
   rowKey?: keyof T & string;         // default 'id'
   isSearchable?: boolean;            // default false
   isSelectable?: boolean;            // default false
-  searchableFields?: string[];       // default: visible column paths
+  searchableFields?: Array<keyof T & string>; // default: visible column paths
   pageSize?: number;                 // omit = no pagination
   loading?: boolean;
   emptyMessage?: ReactNode;          // default 'No data available'

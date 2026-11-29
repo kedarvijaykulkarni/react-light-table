@@ -98,8 +98,7 @@ function mergeStyles(...styles: Array<React.CSSProperties | undefined>): React.C
  * - Import the stylesheet once: `import '@kedman1234/react-light-table/dist/table.css'`.
  * - Rows are flat objects; `ColumnDef.path` is a top-level property (`row[path]`).
  * - Every feature runs client-side over the rows the table holds; see {@link TableProps}.
- * - The bundle has no `'use client'` directive: in the Next.js App Router, render it
- *   from a file that starts with `'use client'`.
+ * - The bundles start with `'use client'`, so it can be used from Next.js App Router pages.
  *
  * @example
  * ```tsx

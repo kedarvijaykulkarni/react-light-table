@@ -45,8 +45,8 @@ These rules come from the source code. Code that breaks them compiles but misbeh
 6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
 7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. Without one, rows fall back to an index that differs between pages, so selection breaks. `onSelectionChange` only receives selected rows that match the current search.
 8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
-9. **Row types:** use `type Row = { ... }` rather than `interface Row { ... }`, because `T` must satisfy `Record<string, unknown>`.
-10. **Next.js App Router:** render `<Table>` from a file that starts with `"use client"`.
+9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path`, `rowKey` and `searchableFields` are type-checked against `Row`'s keys.
+10. **Next.js App Router:** the bundles ship with `"use client"`, so you can import `<Table>` straight into a Server Component page.
 11. **The column-visibility menu needs `isSearchable`.** The menu lives in the search toolbar.
 
 ## Quick Start
@@ -129,7 +129,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `className` | `string` | `''` | Additional CSS class(es) for the `<table>` element |
 | `isSearchable` | `boolean` | `false` | Show the toolbar with the search input and column-visibility menu |
 | `isSelectable` | `boolean` | `false` | Show selection checkboxes |
-| `searchableFields` | `string[]` | all visible columns | Which column paths to search |
+| `searchableFields` | `Array<keyof T & string>` | all visible columns | Which column paths to search |
 | `pageSize` | `number` | - | Rows per page (omit to show all) |
 | `loading` | `boolean` | `false` | External loading state control |
 | `emptyMessage` | `string \| ReactNode` | `'No data available'` | Empty state message |
@@ -411,7 +411,7 @@ export function EmployeeTable({ employees }: { employees: Employee[] }) {
 />
 ```
 
-The CSV export uses the current filtered and sorted dataset, not the raw input array. Cell values with leading `=`, `+`, `-`, or `@` are sanitized before download to reduce spreadsheet formula-injection risk.
+The CSV export uses the current filtered and sorted dataset, not the raw input array. To prevent spreadsheet formula injection (OWASP), cells that start with `=`, `+`, `-`, `@`, a tab or a CR (after optional whitespace) are prefixed with `'`. Plain numbers such as `-125` are exported unchanged. Fields containing `"`, `,`, `;` or a line break are quoted.
 
 ### Column Resizing And Keyboard Navigation
 

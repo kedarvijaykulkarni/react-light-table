@@ -5,8 +5,31 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## 2.3.0 - 2026-11-29
 
-AI-assistant discovery and documentation accuracy. No runtime or public API
-changes; the new `exports` map keeps every previous import path working.
+AI-assistant discovery, documentation accuracy, and the first fixes from the
+v2.3 hardening epic (#11): #12, #13, #16 and #26. The new `exports` map keeps every
+previous import path working.
+
+### Fixed
+
+- **Interface row types compile (#12, TS2344).** `Table`, `useSort`, `useSearch`
+  and `useSelection` now take `T extends object` instead of
+  `T extends Record<string, unknown>`, so `interface Row {...}` works under
+  `strict`. The prototype-pollution guards are unchanged.
+- **No CSS import in published declarations (#12, TS2882).**
+  `dist/Table/Table.d.ts` no longer contains `import './table.css'`.
+- **`'use client'` boundary (#13).** Both bundles start with `'use client'`, so
+  Next.js App Router pages can import `<Table>` without a wrapper.
+- **CSV export keeps data and closes injection gaps (#16).** Cells that look
+  like formulas get a `'` prefix instead of having characters stripped, so
+  `-125` now exports as `-125`. Tab-, CR- and whitespace-prefixed formulas are
+  neutralized. Fields containing `;` are quoted, so semicolon-separator locales
+  cannot split a cell into a formula.
+
+### Changed (types)
+
+- `searchableFields` is typed `Array<keyof T & string>` (#12). Passing a
+  `string[]` variable now needs a cast or a typed array; literal arrays of
+  valid keys are unaffected.
 
 ### Added
 
@@ -28,7 +51,12 @@ changes; the new `exports` map keeps every previous import path working.
   `./styles.css`, `./llms.txt` and `./package.json` are also exported. `./dist/*`
   stays exported, so existing deep imports such as `dist/table.css` keep working.
 - New package `description` and `keywords`.
-- `prepublishOnly` also runs `docs:llms`.
+- `prepublishOnly` also runs `check:dist` (asserts `'use client'`), `check:consumer`
+  (packs the package and type-checks a strict consumer under bundler, NodeNext and
+  no-CSS-declaration setups) and `docs:llms`. `lint` also type-checks `demo/`.
+- Repo hygiene (#26): `clean` no longer needs the undeclared `rimraf`, Vercel
+  builds and serves the Vite demo, the stale publish guide was updated, and internal
+  downstream findings notes were removed.
 
 ### Fixed (docs)
 
@@ -39,7 +67,6 @@ changes; the new `exports` map keeps every previous import path working.
 - Documented that `path` is a flat lookup for display and search, not only for
   sort. Also documented that the column-visibility menu needs `isSearchable`.
 - Documented existing behaviour that consumers trip over:
-  - CSV export strips a leading `-` (tracked in #16).
   - Selection payloads are limited to rows matching the active search, and
     index-fallback row keys differ between pages (tracked in #17).
   - A new `columns` array reference resets column state.

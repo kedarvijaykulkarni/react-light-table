@@ -55,6 +55,9 @@ npm run test:coverage # Generate coverage report (v8)
 npm run lint          # Type-check with tsc --noEmit (no emission)
 npm run clean         # Remove dist/
 npm run docs:llms     # Regenerate llms-full.txt + demo/public copies (needs a prior build)
+npm run check:dist    # Assert both bundles start with 'use client' (after build)
+npm run check:consumer # npm pack + strict consumer tsc (bundler, NodeNext, no-CSS-decl)
+npm run build:demo    # Vite demo -> demo/dist (what Vercel deploys)
 ```
 
 Pre-publish: `npm run lint && npm run test && npm run build && npm run docs:llms` runs automatically via `prepublishOnly`.
@@ -124,7 +127,7 @@ To run a single test by name:
 npx vitest run --reporter=verbose -t "test name substring"
 ```
 
-Current test count: **131 tests**, all passing.
+Current test count: **145 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
 
 ### Security Constraints to Preserve
 

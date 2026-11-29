@@ -215,8 +215,9 @@ export interface TableProps<T = Record<string, unknown>> {
    *
    * @remarks
    * Exports `row[path]`, not `render`/`formatter` output. Values are sanitized against
-   * spreadsheet formula injection: newlines become spaces and leading `=`, `+`, `-`, `@`
-   * are stripped, so a negative number such as `-5` exports as `5`.
+   * spreadsheet formula injection (OWASP): newlines become spaces, and cells starting with
+   * `=`, `+`, `-`, `@`, tab or CR (after optional whitespace) get a `'` prefix. Plain numbers
+   * such as `-5` are exported unchanged.
    * @default false
    */
   exportCsv?: boolean;

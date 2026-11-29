@@ -40,17 +40,17 @@ npm install @kedman1234/react-light-table
    - `useSearch` ignores queries longer than 200 characters and returns all rows.
    - Search matches only string and number cells, case-insensitive substring.
    - Sort, search and CSV export use `row[path]`, not the `render`/`formatter` output.
-   - CSV export strips leading `= + - @` (formula-injection guard), so `-5` exports as `5`.
+   - CSV export prefixes cells that start with `= + - @`, a tab or a CR with `'` (formula-injection guard). Plain numbers such as `-5` are exported unchanged.
 
    `<Table>` shows a visible notice when a limit applies.
 11. **`isSearchable` also controls the column-visibility menu.** The menu lives in the search toolbar.
-12. **Next.js App Router:** the bundle has no `'use client'` directive. Render `<Table>` from a file that starts with `'use client'`.
-13. **Generic row types:** `T` must satisfy `Record<string, unknown>`. Declare rows with `type User = {...}` rather than `interface User {...}`, which fails with TS2344 under strict settings.
+12. **Next.js App Router:** the bundles start with `'use client'`, so `<Table>` can be imported directly from a Server Component page.
+13. **Row types:** `T` is any object type. Both `interface` and `type` work, and `path`, `rowKey` and `searchableFields` are checked against its keys.
 
 ## Core API
 
 ```ts
-function Table<T extends Record<string, unknown>>(props: TableProps<T>): JSX.Element;
+function Table<T extends object>(props: TableProps<T>): JSX.Element;
 
 interface ColumnDef<T> {
   key: string;                       // unique column id
@@ -71,7 +71,7 @@ interface TableProps<T> {
   rowKey?: keyof T & string;         // default 'id'
   isSearchable?: boolean;            // default false
   isSelectable?: boolean;            // default false
-  searchableFields?: string[];       // default: visible column paths
+  searchableFields?: Array<keyof T & string>; // default: visible column paths
   pageSize?: number;                 // omit = no pagination
   loading?: boolean;
   emptyMessage?: ReactNode;          // default 'No data available'
@@ -173,8 +173,8 @@ These rules come from the source code. Code that breaks them compiles but misbeh
 6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
 7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. Without one, rows fall back to an index that differs between pages, so selection breaks. `onSelectionChange` only receives selected rows that match the current search.
 8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
-9. **Row types:** use `type Row = { ... }` rather than `interface Row { ... }`, because `T` must satisfy `Record<string, unknown>`.
-10. **Next.js App Router:** render `<Table>` from a file that starts with `"use client"`.
+9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path`, `rowKey` and `searchableFields` are type-checked against `Row`'s keys.
+10. **Next.js App Router:** the bundles ship with `"use client"`, so you can import `<Table>` straight into a Server Component page.
 11. **The column-visibility menu needs `isSearchable`.** The menu lives in the search toolbar.
 
 ## Quick Start
@@ -257,7 +257,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `className` | `string` | `''` | Additional CSS class(es) for the `<table>` element |
 | `isSearchable` | `boolean` | `false` | Show the toolbar with the search input and column-visibility menu |
 | `isSelectable` | `boolean` | `false` | Show selection checkboxes |
-| `searchableFields` | `string[]` | all visible columns | Which column paths to search |
+| `searchableFields` | `Array<keyof T & string>` | all visible columns | Which column paths to search |
 | `pageSize` | `number` | - | Rows per page (omit to show all) |
 | `loading` | `boolean` | `false` | External loading state control |
 | `emptyMessage` | `string \| ReactNode` | `'No data available'` | Empty state message |
@@ -539,7 +539,7 @@ export function EmployeeTable({ employees }: { employees: Employee[] }) {
 />
 ```
 
-The CSV export uses the current filtered and sorted dataset, not the raw input array. Cell values with leading `=`, `+`, `-`, or `@` are sanitized before download to reduce spreadsheet formula-injection risk.
+The CSV export uses the current filtered and sorted dataset, not the raw input array. To prevent spreadsheet formula injection (OWASP), cells that start with `=`, `+`, `-`, `@`, a tab or a CR (after optional whitespace) are prefixed with `'`. Plain numbers such as `-125` are exported unchanged. Fields containing `"`, `,`, `;` or a line break are quoted.
 
 ### Column Resizing And Keyboard Navigation
 
@@ -679,7 +679,6 @@ export { usePagination } from './hooks/usePagination';
 ```ts
 import React from 'react';
 import type { TableProps } from './Table.types';
-import './table.css';
 /**
  * Accessible React data table with client-side search, sort, pagination, row
  * selection, column visibility, pinning, resizing, row expansion, virtualization
@@ -689,8 +688,7 @@ import './table.css';
  * - Import the stylesheet once: `import '@kedman1234/react-light-table/dist/table.css'`.
  * - Rows are flat objects; `ColumnDef.path` is a top-level property (`row[path]`).
  * - Every feature runs client-side over the rows the table holds; see {@link TableProps}.
- * - The bundle has no `'use client'` directive: in the Next.js App Router, render it
- *   from a file that starts with `'use client'`.
+ * - The bundles start with `'use client'`, so it can be used from Next.js App Router pages.
  *
  * @example
  * ```tsx
@@ -706,7 +704,7 @@ import './table.css';
  * <Table<User> columns={columns} data={users} rowKey="id" isSearchable pageSize={10} />;
  * ```
  */
-declare function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.JSX.Element;
+declare function Table<T extends object>(props: TableProps<T>): React.JSX.Element;
 export default Table;
 ```
 
@@ -858,7 +856,7 @@ export interface TableProps<T = Record<string, unknown>> {
      * (case-insensitive substring).
      * @default the `path` of every visible column
      */
-    searchableFields?: string[];
+    searchableFields?: Array<keyof T & string>;
     /**
      * Rows per page. Omit (or pass `0`) to show all rows without pagination.
      */
@@ -928,8 +926,9 @@ export interface TableProps<T = Record<string, unknown>> {
      *
      * @remarks
      * Exports `row[path]`, not `render`/`formatter` output. Values are sanitized against
-     * spreadsheet formula injection: newlines become spaces and leading `=`, `+`, `-`, `@`
-     * are stripped, so a negative number such as `-5` exports as `5`.
+     * spreadsheet formula injection (OWASP): newlines become spaces, and cells starting with
+     * `=`, `+`, `-`, `@`, tab or CR (after optional whitespace) get a `'` prefix. Plain numbers
+     * such as `-5` are exported unchanged.
      * @default false
      */
     exportCsv?: boolean;
@@ -1012,7 +1011,7 @@ export declare const MAX_SORTABLE_ROWS = 100000;
  * handleSort('name'); // asc, call again for desc
  * ```
  */
-export declare function useSort<T extends Record<string, unknown>>(data: T[], onSort?: (column: string, direction: 'asc' | 'desc') => void, 
+export declare function useSort<T extends object>(data: T[], onSort?: (column: string, direction: 'asc' | 'desc') => void, 
 /** Controlled sort state. When provided the hook is sort-controlled. */
 controlledState?: SortState, 
 /** Called with the new SortState whenever the user changes the sort. */
@@ -1050,7 +1049,7 @@ interface UseSearchResult<T> {
  * const { filteredData, searchText, handleSearch } = useSearch(rows, ['name', 'email']);
  * ```
  */
-export declare function useSearch<T extends Record<string, unknown>>(data: T[], searchableFields?: string[], 
+export declare function useSearch<T extends object>(data: T[], searchableFields?: string[], 
 /** Controlled search value. When provided the hook is search-controlled. */
 controlledValue?: string, 
 /** Called whenever the search text should change (controlled and uncontrolled). */
@@ -1091,7 +1090,7 @@ interface UseSelectionResult<T> {
  * handleSelect(String(rows[0].id));
  * ```
  */
-export declare function useSelection<T extends Record<string, unknown>>(data: T[], rowKey: string, onSelectionChange?: (selectedRows: T[]) => void, 
+export declare function useSelection<T extends object>(data: T[], rowKey: string, onSelectionChange?: (selectedRows: T[]) => void, 
 /** Controlled selected rows. When provided the hook is selection-controlled. */
 controlledSelectedRows?: T[]): UseSelectionResult<T>;
 export {};

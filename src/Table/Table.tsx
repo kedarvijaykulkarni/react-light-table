@@ -223,9 +223,40 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
           throw new Error('Invalid response content type');
         }
 
-        const text = await Promise.race([response.text(), aborted]);
-        if (text.length > 10_000_000) {
+        // 10 MB cap in bytes: reject on Content-Length, else count streamed bytes and stop at the cap.
+        const maxBytes = 10_000_000;
+        const contentLength = Number(response.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+          controller.abort();
           throw new Error('Response too large');
+        }
+
+        let text: string;
+        const body = (response as Partial<Response>).body;
+        if (body && typeof body.getReader === 'function') {
+          const reader = body.getReader();
+          const decoder = new TextDecoder();
+          const parts: string[] = [];
+          let received = 0;
+          for (;;) {
+            const { done, value } = await Promise.race([reader.read(), aborted]);
+            if (done) break;
+            received += value.byteLength;
+            if (received > maxBytes) {
+              controller.abort();
+              reader.cancel().catch(() => {});
+              throw new Error('Response too large');
+            }
+            parts.push(decoder.decode(value, { stream: true }));
+          }
+          parts.push(decoder.decode());
+          text = parts.join('');
+        } else {
+          // No readable stream (e.g. some mocks): buffer, then count bytes rather than UTF-16 units.
+          text = await Promise.race([response.text(), aborted]);
+          if (new TextEncoder().encode(text).length > maxBytes) {
+            throw new Error('Response too large');
+          }
         }
 
         const json: unknown = JSON.parse(text);

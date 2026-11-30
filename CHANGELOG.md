@@ -77,8 +77,8 @@ the root import, `dist/index`, and every explicit file path under `dist/` workin
 
 - The README said controlled props suit "server-side data". The table always
   filters, sorts and paginates client-side; the docs now say so.
-- The README now documents three `url` behaviours: relative URLs are rejected,
-  and the 10 MB limit counts characters and is checked after download.
+- The README now documents that relative `url` values are rejected. The byte-based
+  10 MB limit and the whole-request timeout are described under Fixed (#14).
 - Documented that `path` is a flat lookup for display and search, not only for
   sort. Also documented that the column-visibility menu needs `isSearchable`.
 - Documented existing behaviour that consumers trip over:

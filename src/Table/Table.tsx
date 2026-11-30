@@ -207,14 +207,27 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
 
       timeoutId = setTimeout(() => controller.abort(), 30_000);
       // Rejects on abort so body reads that ignore the signal still end at the timeout.
-      const aborted = new Promise<never>((_resolve, reject) => {
-        controller.signal.addEventListener(
-          'abort',
-          () => reject(new DOMException('The operation was aborted.', 'AbortError')),
-          { once: true }
-        );
-      });
-      aborted.catch(() => {});
+      // The listener is removed when the read settles, so streamed reads do not pile up waiters.
+      const raceAbort = <V,>(pending: Promise<V>): Promise<V> =>
+        new Promise<V>((resolve, reject) => {
+          const { signal } = controller;
+          const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener('abort', onAbort, { once: true });
+          pending.then(
+            (v) => {
+              signal.removeEventListener('abort', onAbort);
+              resolve(v);
+            },
+            (e: unknown) => {
+              signal.removeEventListener('abort', onAbort);
+              reject(e);
+            }
+          );
+        });
 
       try {
         const response = await fetch(url as string, { signal: controller.signal });
@@ -241,10 +254,10 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         if (body && typeof body.getReader === 'function') {
           const reader = body.getReader();
           const decoder = new TextDecoder();
-          const parts: string[] = [];
+          text = '';
           let received = 0;
           for (;;) {
-            const { done, value } = await Promise.race([reader.read(), aborted]);
+            const { done, value } = await raceAbort(reader.read());
             if (done) break;
             received += value.byteLength;
             if (received > maxBytes) {
@@ -252,13 +265,12 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
               reader.cancel().catch(() => {});
               throw new Error('Response too large');
             }
-            parts.push(decoder.decode(value, { stream: true }));
+            text += decoder.decode(value, { stream: true });
           }
-          parts.push(decoder.decode());
-          text = parts.join('');
+          text += decoder.decode();
         } else {
           // No readable stream (e.g. some mocks): buffer, then count bytes rather than UTF-16 units.
-          text = await Promise.race([response.text(), aborted]);
+          text = await raceAbort(response.text());
           if (new TextEncoder().encode(text).length > maxBytes) {
             throw new Error('Response too large');
           }
@@ -282,6 +294,8 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         }
       } finally {
         clearTimeout(timeoutId);
+        // Ends any unread body (error status, wrong content type, parse failure) once the deadline is gone.
+        controller.abort();
         if (!cancelled) setIsLoading(false);
       }
     }

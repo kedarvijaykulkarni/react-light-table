@@ -2355,12 +2355,18 @@ describe('Remote fetch invariants (#14)', () => {
   function mockStreamedFetch(
     bytes: Uint8Array,
     opts: { chunkSize?: number; contentLength?: string } = {}
-  ): { reads: () => number; text: ReturnType<typeof vi.fn>; signals: AbortSignal[] } {
+  ): {
+    reads: () => number;
+    text: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof vi.fn>;
+    signals: AbortSignal[];
+  } {
     const chunkSize = opts.chunkSize ?? 1_000_000;
     let offset = 0;
     let readCount = 0;
     const signals: AbortSignal[] = [];
     const text = vi.fn(() => Promise.resolve(new TextDecoder().decode(bytes)));
+    const cancel = vi.fn(() => Promise.resolve());
     global.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
       if (init?.signal) signals.push(init.signal);
       return Promise.resolve({
@@ -2385,13 +2391,13 @@ describe('Remote fetch invariants (#14)', () => {
               offset += chunkSize;
               return Promise.resolve({ done: false, value });
             },
-            cancel: () => Promise.resolve(),
+            cancel,
             releaseLock: () => {},
           }),
         },
       });
     });
-    return { reads: () => readCount, text, signals };
+    return { reads: () => readCount, text, cancel, signals };
   }
 
   /** A one-row JSON array whose name is `count` euro signs (3 bytes each in UTF-8). */
@@ -2424,6 +2430,7 @@ describe('Remote fetch invariants (#14)', () => {
     });
     // 11 chunks of 1 MB: the 11th crosses the cap, so the reader stops there (no final done read).
     expect(m.reads()).toBe(11);
+    expect(m.cancel).toHaveBeenCalledTimes(1);
     expect(m.text).not.toHaveBeenCalled();
     expect(m.signals[0].aborted).toBe(true);
   }, 30_000);
@@ -2459,6 +2466,182 @@ describe('Remote fetch invariants (#14)', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
     }, { timeout: 20_000 });
   }, 30_000);
+
+  /** A one-row JSON array padded with ASCII to exactly `bytes` UTF-8 bytes. */
+  function rowOfBytes(bytes: number): Uint8Array {
+    const head = '[{"id":1,"name":"';
+    const tail = '","age":1,"email":"e","city":"c"}]';
+    return new TextEncoder().encode(head + 'a'.repeat(bytes - head.length - tail.length) + tail);
+  }
+
+  it('accepts a body of exactly 10,000,000 bytes', async () => {
+    const bytes = rowOfBytes(CAP);
+    expect(bytes.length).toBe(CAP);
+    const m = mockStreamedFetch(bytes);
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/eq" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('grid')).toBeInTheDocument();
+    }, { timeout: 20_000 });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(m.cancel).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('rejects a body of 10,000,001 bytes', async () => {
+    const bytes = rowOfBytes(CAP + 1);
+    expect(bytes.length).toBe(CAP + 1);
+    const m = mockStreamedFetch(bytes);
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/over" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    }, { timeout: 20_000 });
+    expect(m.cancel).toHaveBeenCalledTimes(1);
+  }, 30_000);
+
+  it('times out when a streamed reader.read() stalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => Promise.resolve('[]'),
+      body: {
+        getReader: () => ({
+          read: () => new Promise(() => {}), // ignores the abort signal
+          cancel: () => Promise.resolve(),
+          releaseLock: () => {},
+        }),
+      },
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/stall-stream" rowKey="id" />
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    vi.advanceTimersByTime(31_000);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Request timed out');
+    }, { timeout: 5_000 });
+  }, 10_000);
+
+  it('aborts an error response so its unread body stops downloading', async () => {
+    const signals: AbortSignal[] = [];
+    global.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return Promise.resolve({
+        ok: false,
+        status: 500,
+        statusText: 'Server Error',
+        headers: JSON_HEADERS,
+        text: () => new Promise<string>(() => {}),
+      });
+    });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/500" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('HTTP 500');
+    });
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  // -- stale requests must never write state --
+
+  function okResponse(rows: unknown) {
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => Promise.resolve(JSON.stringify(rows)),
+    };
+  }
+
+  /**
+   * fetch mock settled by hand. With `rejectOnAbort`, aborting rejects with AbortError
+   * (like a real fetch); without it, only the effect's cancelled guard can stop the call.
+   */
+  function mockControlledFetch(rejectOnAbort: boolean) {
+    const calls: { signal?: AbortSignal; resolve: (rows: unknown) => void; reject: (e: unknown) => void }[] = [];
+    global.fetch = vi.fn().mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise((resolve, reject) => {
+          calls.push({ signal: init?.signal ?? undefined, resolve: (rows) => resolve(okResponse(rows)), reject });
+          if (rejectOnAbort) {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('The operation was aborted.', 'AbortError'))
+            );
+          }
+        })
+    );
+    return calls;
+  }
+
+  const oneRow = (name: string) => [{ id: 1, name, age: 1, email: 'e', city: 'c' }];
+
+  async function flush() {
+    await act(async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+  }
+
+  it('ignores a stale success that settles after the url changed', async () => {
+    const calls = mockControlledFetch(false);
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    rerender(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />);
+    await waitFor(() => expect(calls).toHaveLength(2));
+
+    calls[1].resolve(oneRow('Second'));
+    await waitFor(() => expect(screen.getByText('Second')).toBeInTheDocument());
+
+    calls[0].resolve(oneRow('First'));
+    await flush();
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
+    expect(screen.getByText('Second')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('ignores a stale failure that settles after the url changed', async () => {
+    const calls = mockControlledFetch(false);
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    rerender(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />);
+    await waitFor(() => expect(calls).toHaveLength(2));
+
+    calls[1].resolve(oneRow('Second'));
+    await waitFor(() => expect(screen.getByText('Second')).toBeInTheDocument());
+
+    calls[0].reject(new Error('late failure'));
+    await flush();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Second')).toBeInTheDocument();
+  });
+
+  it('ignores the abort rejection of the replaced request while the new one loads', async () => {
+    const calls = mockControlledFetch(true);
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    rerender(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0].signal?.aborted).toBe(true);
+    await flush();
+    // Call 0 rejected with AbortError; it must not show "timed out" or end the new loading state.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    calls[1].resolve(oneRow('Second'));
+    await waitFor(() => expect(screen.getByText('Second')).toBeInTheDocument());
+  });
 
   // -- [19] local data replaces a failed or in-flight URL fetch --
 

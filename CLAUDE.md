@@ -6,13 +6,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `@kedman1234/react-light-table` is a zero-dependency React table component library (TypeScript-first) published to npm. It supports search, sorting, pagination, row selection, column visibility toggling, remote data fetching, row virtualization, column pinning, controlled props, custom cell rendering, row expansion, column resizing, CSV export, and keyboard grid navigation. The library has strong security hardening built in (SSRF, ReDoS, prototype pollution, CSS injection protections).
 
-Published package names: `react-light-table` and `@kedman1234/react-light-table` (scoped).
+Published package name: `@kedman1234/react-light-table` (scoped). The unscoped `react-light-table` on npm belongs to a different author; never reference it.
 
 Current package metadata:
 - `package.json` name: `@kedman1234/react-light-table`
-- Current version: `2.2.2`
+- Current version: `2.3.0`
 - Peer dependencies: `react >=18.0.0`, `react-dom >=18.0.0`
 - Local dev/test stack currently uses React 19, TypeScript 6, Rollup 4, Vite 6, and Vitest 4.
+
+## Consumer Usage Rules vs. Contributor Rules
+
+This file is for **contributors** changing the library. Rules for **consumers** (and LLMs generating usage code) live in `llms.txt` and the README's "LLM & Developer Guardrails" section. When you change public behavior (props, defaults, limits, the `url` fetch rules, CSS path, exports), update `llms.txt`, the README guardrails and the JSDoc in `Table.types.ts`/hooks in the same PR, then run `npm run build && npm run docs:llms`.
+
+`guide/` holds internal publishing notes and agent prompts. It is stale (wrong package names, `dist/index.css`) and is deliberately **not** included in `llms-full.txt`.
 
 ## Work Tracking (read before starting any issue)
 
@@ -23,7 +29,7 @@ Per-issue workflow, one issue per PR:
 2. **Pick** the first `todo` row (it matches "▶ Next up"). Read it with `gh issue view <N>`.
 3. **Branch** `<type>/<issue#>-<slug>` (e.g. `fix/12-public-types`). Set the row to `in-progress` with the branch and date.
 4. **Implement** each issue checkbox test-first: write a failing test, then the fix. Preserve the Security Constraints below.
-5. **Verify** with `npm run lint && npm run test && npm run build`. Update the test count in this file if it changed.
+5. **Verify** with `npm run lint && npm run test && npm run build && npm run check:dist && npm run check:consumer`. Update the test count in this file if it changed.
 6. **Update `TODOS.md` in the same PR:** set the row to `pr-open` with the PR number, move "▶ Next up" to the next `todo` row, and add a Log line.
 7. **Open the PR** from `.github/PULL_REQUEST_TEMPLATE.md` with `Closes #N`, the issue's labels, and assignee `kedarvijaykulkarni`. Don't merge it yourself.
 
@@ -46,11 +52,15 @@ npm run build         # Bundle with Rollup -> dist/ (CJS + ESM + .d.ts)
 npm run test          # Run tests once (Vitest)
 npm run test:watch    # Run tests in watch mode
 npm run test:coverage # Generate coverage report (v8)
-npm run lint          # Type-check with tsc --noEmit (no emission)
+npm run lint          # Type-check the library, type-level tests and demo/ (tsc --noEmit)
 npm run clean         # Remove dist/
+npm run docs:llms     # Regenerate llms-full.txt + demo/public copies (needs a prior build)
+npm run check:dist    # After build: 'use client' first, bundles unminified, sourcemaps carry source, no test artifacts
+npm run check:consumer # npm pack + strict consumer tsc (bundler, NodeNext, no-CSS-decl)
+npm run build:demo    # Vite demo -> demo/dist (what Vercel deploys)
 ```
 
-Pre-publish: `npm run lint && npm run test && npm run build` runs automatically via `prepublishOnly`.
+Pre-publish: `npm run lint && npm run test && npm run build && npm run check:dist && npm run check:consumer && npm run docs:llms` runs automatically via `prepublishOnly`. Stress tests can exceed the default 5 s timeout on a loaded machine; use `npx vitest run --testTimeout=30000` locally.
 
 ## Architecture
 
@@ -64,7 +74,7 @@ Pre-publish: `npm run lint && npm run test && npm run build` runs automatically 
   - `useSelection` - row selection, controlled via `selectedRows` + `onSelectionChange`
   - `usePagination` - page state, controlled via `page` + `onPageChange`
 - **`utils/helpers.ts`** - Shared utilities (safe className validation, string comparison, numeric guards).
-- **`Table/table.css`** - Stylesheet using CSS custom properties. Extracted and minified by Rollup at build time.
+- **`Table/table.css`** - Stylesheet using CSS custom properties. Extracted (not minified) by Rollup at build time.
 - **`globals.d.ts`** - Ambient `declare module '*.css'` declaration required by TypeScript 6 `bundler` moduleResolution.
 - **`index.ts`** - Public package entrypoint. Exports `Table`, `TableProps`, `ColumnDef`, `SortState`, and the four standalone hooks.
 - **`Table/index.ts`** - Component sub-entrypoint used by the demo; exports `Table`, `TableProps`, and `ColumnDef`.
@@ -84,10 +94,12 @@ The Vite demo is a real consumer-style playground, not just a smoke test. It has
 ### Project Config And Docs
 
 - **`README.md`** documents the full public API, examples for the Priority 1 features, CSS variables, exported hooks, and browser support.
-- **`guide/NPM_PUBLISH.md`** is a manual npm publishing checklist for version `2.1.1`, including `npm pack --dry-run`, `npm login`, `npm whoami`, tagging, and `npm publish --access public`.
-- **`vercel.json`** deploy config runs `npm run build` and uses `dist` as the output directory.
+- **`guide/NPM_PUBLISH.md`** is the manual npm publishing checklist (current: `2.3.0`), including `npm pack --dry-run`, `npm login`, `npm whoami`, tagging, and `npm publish --access public`.
+- **`vercel.json`** deploy config runs `npm run build:demo` and serves `demo/dist` (the Vite demo, including `llms.txt`).
+- **`llms.txt`** is hand-written; **`llms-full.txt`** and the `demo/public/` copies are generated by `npm run docs:llms`.
+- **`consumer-fixture/`** is the strict consumer project used by `npm run check:consumer`.
 - **`vitest.config.ts`** uses jsdom, global test APIs, `src/setupTests.ts`, CSS support, and v8 coverage.
-- **`rollup.config.mjs`** builds CJS and ESM bundles with sourcemaps, extracts/minifies `table.css`, externalizes React/ReactDOM/JSX runtime, and uses peer-dependency externalization.
+- **`rollup.config.mjs`** builds readable (unminified) CJS and ESM bundles with sourcemaps that embed the original source (`inlineSources`), extracts `table.css`, externalizes React/ReactDOM/JSX runtime, and uses peer-dependency externalization.
 
 ### Key Props Added (branch: feature/row-virtualization)
 
@@ -102,7 +114,9 @@ Rollup produces:
 - `dist/index.js` - CommonJS bundle
 - `dist/index.esm.js` - ES Module bundle
 - `dist/table.css` - Extracted CSS (must be imported separately by consumers)
-- `dist/index.d.ts` - TypeScript declarations
+- `dist/index.d.ts` - TypeScript declarations (CSS imports stripped, so consumers don't hit TS2882)
+
+Both bundles start with `'use client'` (Rollup `output.banner`). Bundles are not minified, and `npm run build` cleans `dist/` first, so stale files never ship. `check:dist` asserts the directive, readable bundles, sourcemaps with `sourcesContent`, and no `dist/setupTests.d.ts`. Keep it that way for supply-chain scanners such as Socket (minified code is flagged). `package.json` `exports` maps `.` to `types`, `module` (ESM) and `default` (CJS).
 
 React and ReactDOM are externalized (peer dependencies).
 
@@ -117,18 +131,20 @@ To run a single test by name:
 npx vitest run --reporter=verbose -t "test name substring"
 ```
 
-Current test count: **131 tests**, all passing.
+Current test count: **206 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
 
 ### Security Constraints to Preserve
 
 Several security invariants are intentionally enforced in the source - do not remove them:
 - **URL validation** in remote data fetch: only `http`/`https` allowed (SSRF protection)
-- **Search length cap** (200 chars) and cell value cap (10KB) in `useSearch` (ReDoS/memory protection)
+- **Search length cap** (200 chars) and cell value cap (10,000 UTF-16 code units) in `useSearch` (ReDoS/memory protection)
 - **Sort key sanitization** and `hasOwnProperty` checks in `useSort` (prototype pollution protection)
 - **className validation** regex in `helpers.ts` (CSS injection protection)
 - **30-second AbortController timeout** on fetch requests
-- **Max dataset size guard** (100K rows for sort, 10MB for fetch response)
-- **Max key length guard** (512 chars) and `hasOwnProperty` checks in `useSelection` (prototype pollution protection)
+- **Max dataset size guard** (100K rows for sort, 10,000,000 bytes for the fetch response)
+- **Row-key guard** in `utils/helpers.ts` (`readRowKey`/`getSafeRowKey`: own primitive, max 512 chars, no leading NUL; Table's index fallback uses the disjoint `fallbackRowKey` namespace; standalone `useSelection` keeps the 2.x `String(index)` fallback via `getLegacyRowKey`), shared by `Table` and `useSelection` (prototype pollution protection)
+- **Sort-key check in `sortedData`** too, so a controlled `sortState` cannot bypass it; sorting reads own properties only (`getOwnValue`)
+- **10,000,000-byte fetch cap** enforced from `Content-Length` and while streaming; the 30 s timeout covers the body, and cleanup aborts the request
 
 ### TypeScript Configuration
 

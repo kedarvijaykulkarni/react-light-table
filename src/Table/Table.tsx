@@ -3,8 +3,8 @@ import type { TableProps, InternalColumn } from './Table.types';
 import { useSort, MAX_SORTABLE_ROWS } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { useSelection } from '../hooks/useSelection';
-import { usePagination } from '../hooks/usePagination';
-import { getDefaultClassName } from '../utils/helpers';
+import { usePagination, normalizePageSize } from '../hooks/usePagination';
+import { getDefaultClassName, getSafeRowKey, isSafeClassName, readRowKey } from '../utils/helpers';
 import './table.css';
 
 const VIRT_BUFFER = 10;
@@ -60,19 +60,34 @@ function ExpandIcon({ expanded }: { expanded: boolean }): React.JSX.Element {
   );
 }
 
+/**
+ * Cells a spreadsheet could evaluate as a formula (OWASP CSV injection): a leading tab or CR,
+ * or `= + - @` (or their fullwidth forms, formula introducers in some locales) after optional whitespace.
+ */
+const CSV_FORMULA_PREFIX = /^(?:[\t\r]|\s*[=+\-@＝＋－＠])/;
+/** Plain numbers such as -125 or -3.5 are data, not formulas, and must round-trip unchanged. */
+const CSV_PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+
 function sanitizeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  let text = String(value).replace(/\r?\n|\r/g, ' ');
-  text = text.replace(/^[=+\-@]+/, '');
-  if (/[",\n]/.test(text)) {
+  const raw = String(value);
+  // Classify the raw value, before newline normalization turns a leading CR into a space.
+  const risky = CSV_FORMULA_PREFIX.test(raw) && !CSV_PLAIN_NUMBER.test(raw);
+  let text = raw.replace(/\r?\n|\r/g, ' ');
+  // Neutralize instead of deleting characters, so no data is lost (#16).
+  if (risky) {
+    text = `'${text}`;
+  }
+  // Also quote ";" so a field never splits in a ";"-delimited parse when it starts the line.
+  if (/[",;\n\r]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
   return text;
 }
 
-function getRowKey<T extends Record<string, unknown>>(item: T, rowKey: keyof T & string, fallback: number): string {
-  const value = item[rowKey];
-  return value !== undefined && value !== null ? String(value) : String(fallback);
+/** Same own-property, primitive-only, length-checked key as useSelection (CWE-1321). */
+function getRowKey<T extends object>(item: T, rowKey: keyof T & string, fallback: number): string {
+  return getSafeRowKey(item, rowKey, fallback);
 }
 
 function mergeStyles(...styles: Array<React.CSSProperties | undefined>): React.CSSProperties | undefined {
@@ -80,7 +95,32 @@ function mergeStyles(...styles: Array<React.CSSProperties | undefined>): React.C
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.JSX.Element {
+/**
+ * Accessible React data table with client-side search, sort, pagination, row
+ * selection, column visibility, pinning, resizing, row expansion, virtualization
+ * and CSV export.
+ *
+ * @remarks
+ * - Import the stylesheet once: `import '@kedman1234/react-light-table/dist/table.css'`.
+ * - Rows are flat objects; `ColumnDef.path` is a top-level property (`row[path]`).
+ * - Every feature runs client-side over the rows the table holds; see {@link TableProps}.
+ * - The bundles start with `'use client'`, so it can be used from Next.js App Router pages.
+ *
+ * @example
+ * ```tsx
+ * import { Table, type ColumnDef } from '@kedman1234/react-light-table';
+ * import '@kedman1234/react-light-table/dist/table.css';
+ *
+ * type User = { id: number; name: string; age: number };
+ * const columns: ColumnDef<User>[] = [
+ *   { key: 'name', path: 'name', label: 'Name', sortable: true },
+ *   { key: 'age', path: 'age', label: 'Age', sortable: true },
+ * ];
+ *
+ * <Table<User> columns={columns} data={users} rowKey="id" isSearchable pageSize={10} />;
+ * ```
+ */
+function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
   const {
     columns,
     data: dataProp,
@@ -132,10 +172,16 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (dataProp !== undefined || !url) return;
+    if (dataProp !== undefined || !url) {
+      // No remote fetch: drop any error/loading left by an earlier URL request.
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
 
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
 
     async function fetchData(): Promise<void> {
       setIsLoading(true);
@@ -159,12 +205,33 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
         return;
       }
 
-      const controller = new AbortController();
       timeoutId = setTimeout(() => controller.abort(), 30_000);
+      // Rejects on abort so body reads that ignore the signal still end at the timeout.
+      // The listener is removed when the read settles, so streamed reads do not pile up waiters.
+      const raceAbort = <V,>(pending: Promise<V>): Promise<V> =>
+        new Promise<V>((resolve, reject) => {
+          const { signal } = controller;
+          const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+          if (signal.aborted) {
+            pending.catch(() => {}); // a read started on an aborted stream may reject later
+            onAbort();
+            return;
+          }
+          signal.addEventListener('abort', onAbort, { once: true });
+          pending.then(
+            (v) => {
+              signal.removeEventListener('abort', onAbort);
+              resolve(v);
+            },
+            (e: unknown) => {
+              signal.removeEventListener('abort', onAbort);
+              reject(e);
+            }
+          );
+        });
 
       try {
         const response = await fetch(url as string, { signal: controller.signal });
-        clearTimeout(timeoutId);
 
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -175,9 +242,39 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
           throw new Error('Invalid response content type');
         }
 
-        const text = await response.text();
-        if (text.length > 10_000_000) {
+        // 10 MB cap in bytes: reject on Content-Length, else count streamed bytes and stop at the cap.
+        const maxBytes = 10_000_000;
+        const contentLength = Number(response.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+          controller.abort();
           throw new Error('Response too large');
+        }
+
+        let text: string;
+        const body = (response as Partial<Response>).body;
+        if (body && typeof body.getReader === 'function') {
+          const reader = body.getReader();
+          const decoder = new TextDecoder();
+          text = '';
+          let received = 0;
+          for (;;) {
+            const { done, value } = await raceAbort(reader.read());
+            if (done) break;
+            received += value.byteLength;
+            if (received > maxBytes) {
+              controller.abort();
+              reader.cancel().catch(() => {});
+              throw new Error('Response too large');
+            }
+            text += decoder.decode(value, { stream: true });
+          }
+          text += decoder.decode();
+        } else {
+          // No readable stream (e.g. some mocks): buffer, then count bytes rather than UTF-16 units.
+          text = await raceAbort(response.text());
+          if (new TextEncoder().encode(text).length > maxBytes) {
+            throw new Error('Response too large');
+          }
         }
 
         const json: unknown = JSON.parse(text);
@@ -189,7 +286,6 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
           setFetchedData((json as T[]).map((item) => ({ ...item })));
         }
       } catch (err: unknown) {
-        clearTimeout(timeoutId);
         if (!cancelled) {
           if (err instanceof DOMException && err.name === 'AbortError') {
             setError('Request timed out');
@@ -198,6 +294,9 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
           }
         }
       } finally {
+        clearTimeout(timeoutId);
+        // Ends any unread body (error status, wrong content type, parse failure) once the deadline is gone.
+        controller.abort();
         if (!cancelled) setIsLoading(false);
       }
     }
@@ -207,11 +306,14 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
     return () => {
       cancelled = true;
       clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [url, dataProp]);
 
   const sourceData: T[] = dataProp !== undefined ? dataProp : fetchedData;
-  const showLoading = externalLoading || isLoading;
+  // Local data wins over remote fetch state, so stale state never hides it.
+  const showLoading = externalLoading || (dataProp === undefined && isLoading);
+  const fetchError = dataProp === undefined ? error : null;
 
   const virtualScrollRef = useRef<HTMLDivElement>(null);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
@@ -361,6 +463,12 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
     onSortChange,
   );
 
+  // Collision-free keys (disjoint fallback namespace) shared by rendering and selection.
+  const selectionKeyOf = useCallback(
+    (item: T, index: number) => getRowKey(item, rowKey, index),
+    [rowKey]
+  );
+
   const allVisibleKeys = useMemo(
     () => sortedData.map((item, index) => getRowKey(item, rowKey, index)),
     [sortedData, rowKey]
@@ -371,7 +479,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
     isRowSelected,
     handleSelect,
     handleSelectAll,
-  } = useSelection<T>(sortedData, rowKey as string, onSelectionChange, controlledSelectedRows);
+  } = useSelection<T>(sortedData, rowKey as string, onSelectionChange, controlledSelectedRows, selectionKeyOf);
 
   const {
     currentPage,
@@ -385,6 +493,9 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
     goToPrevPage,
     pageNumbers,
   } = usePagination<T>(sortedData, pageSize, onPageChange, controlledPage);
+
+  // 0-based index of the first row on this page within sortedData (0 when paging is off).
+  const pageOffset = startIndex > 0 ? startIndex - 1 : 0;
 
   useEffect(() => {
     if (!virtualized || !virtualScrollRef.current) return;
@@ -623,10 +734,16 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
         )}
 
         {rowsToRender.map((item, localIdx) => {
-          const absoluteIdx = virtualized ? virtStart + localIdx : localIdx;
           const pageIdx = virtualized ? virtStart + localIdx : localIdx;
+          // Index in sortedData (page offset included), matching the keys useSelection uses.
+          const absoluteIdx = pageOffset + pageIdx;
           const rowIndex = pageIdx + 1;
           const keyStr = getRowKey(item, rowKey, absoluteIdx);
+          // Readable form for labels and ids: the real key, else the row index (as before).
+          const realKey = readRowKey(item, rowKey);
+          const keyLabel = realKey ?? String(absoluteIdx);
+          // Disjoint prefixes: a keyless row and a row whose real id equals its index never share an id.
+          const panelId = realKey !== undefined ? `rlt-expanded-k-${realKey}` : `rlt-expanded-i-${absoluteIdx}`;
           const selected = isRowSelected(keyStr);
           const expanded = isExpanded(keyStr);
           const expandColIndex = isSelectable ? 1 : 0;
@@ -647,13 +764,13 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
                     data-rlt-col={0}
                     onKeyDown={handleGridCellKeyDown}
                     onFocus={() => setActiveCell({ row: rowIndex, col: 0 })}
-                    aria-label={`Selection for row ${keyStr}`}
+                    aria-label={`Selection for row ${keyLabel}`}
                   >
                     <input
                       type="checkbox"
                       checked={selected}
                       onChange={() => handleSelect(keyStr)}
-                      aria-label={`Select row ${keyStr}`}
+                      aria-label={`Select row ${keyLabel}`}
                     />
                   </td>
                 )}
@@ -666,14 +783,14 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
                     data-rlt-col={expandColIndex}
                     onKeyDown={handleGridCellKeyDown}
                     onFocus={() => setActiveCell({ row: rowIndex, col: expandColIndex })}
-                    aria-label={`Expansion for row ${keyStr}`}
+                    aria-label={`Expansion for row ${keyLabel}`}
                   >
                     <button
                       type="button"
                       className="rlt-expand-btn"
-                      aria-label={`${expanded ? 'Collapse' : 'Expand'} row ${keyStr}`}
+                      aria-label={`${expanded ? 'Collapse' : 'Expand'} row ${keyLabel}`}
                       aria-expanded={expanded}
-                      aria-controls={`rlt-expanded-${keyStr}`}
+                      aria-controls={panelId}
                       onClick={() => toggleExpanded(keyStr)}
                     >
                       <ExpandIcon expanded={expanded} />
@@ -687,7 +804,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
                     column.pin === 'left' ? 'rlt-td--pin-left' :
                     column.pin === 'right' ? 'rlt-td--pin-right' : '';
                   const cellClass = [
-                    column.className ? `rlt-td-${defaultCls} ${column.className}` : '',
+                    isSafeClassName(column.className) ? `rlt-td-${defaultCls} ${column.className}` : '',
                     pinCls,
                   ].filter(Boolean).join(' ');
                   const colIndex = controlColumnCount + colOffset;
@@ -718,7 +835,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
               {expandable && expanded && (
                 <tr className="rlt-expanded-row" role="row">
                   <td
-                    id={`rlt-expanded-${keyStr}`}
+                    id={panelId}
                     className="rlt-expanded-cell"
                     colSpan={colSpan}
                     role="gridcell"
@@ -740,6 +857,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
     );
   }, [
     paginatedData,
+    pageOffset,
     rowKey,
     isSelectable,
     isRowSelected,
@@ -762,7 +880,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
   ]);
 
   const renderPagination = useCallback((): React.JSX.Element | null => {
-    if (!pageSize || pageSize <= 0 || totalItems === 0) return null;
+    if (!normalizePageSize(pageSize) || totalItems === 0) return null;
 
     return (
       <div className="rlt-pagination" role="navigation" aria-label="Table pagination">
@@ -825,12 +943,12 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
     );
   }
 
-  if (error) {
+  if (fetchError) {
     return (
       <div className="rlt-state-container rlt-error" role="alert">
         {typeof errorMessage === 'string' ? errorMessage : errorMessage}
         {typeof errorMessage === 'string' && (
-          <span style={{ marginLeft: 8, fontSize: '0.85em', opacity: 0.7 }}>({error})</span>
+          <span style={{ marginLeft: 8, fontSize: '0.85em', opacity: 0.7 }}>({fetchError})</span>
         )}
       </div>
     );
@@ -889,7 +1007,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
                 column.pin === 'left' ? 'rlt-th--pin-left' :
                 column.pin === 'right' ? 'rlt-th--pin-right' : '';
               const thClass = [
-                column.className ? `rlt-th-${defaultCls} ${column.className}` : '',
+                isSafeClassName(column.className) ? `rlt-th-${defaultCls} ${column.className}` : '',
                 pinCls,
               ].filter(Boolean).join(' ');
               const direction = sortState.key === column.path ? sortState.direction : 'none';
@@ -972,7 +1090,7 @@ function Table<T extends Record<string, unknown>>(props: TableProps<T>): React.J
         </p>
       )}
 
-      {sourceData.length === 0 && !showLoading && !error ? (
+      {filteredData.length === 0 && !showLoading && !fetchError ? (
         <div className="rlt-state-container rlt-empty" role="status">
           {emptyMessage}
         </div>

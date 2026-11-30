@@ -1355,8 +1355,9 @@ describe('Security Hardening', () => {
     const input = screen.getByLabelText('Search table data');
     await user.type(input, 'something');
 
+    // The over-long cell is skipped, so nothing matches and the empty state renders (#21 [30]).
     await waitFor(
-      () => expect(screen.getByRole('grid')).toBeInTheDocument(),
+      () => expect(screen.getByText('No data available')).toBeInTheDocument(),
       { timeout: 2000 }
     );
   });
@@ -2042,12 +2043,61 @@ describe('Priority 2 developer experience features', () => {
 
     const csv = String(blobSpy.mock.calls[0][0][0]);
     expect(csv).toContain('Name,Age,Email,City');
-    expect(csv).toContain('Bob,25,bob@test.com,London');
-    expect(csv).not.toContain('+Bob');
-    expect(csv).not.toContain('=Alice');
+    expect(csv).toContain("'+Bob,25,bob@test.com,London");
+    expect(csv).not.toContain('Alice');
     expect(createObjectURL).toHaveBeenCalled();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:table-csv');
     expect(clickSpy).toHaveBeenCalled();
+  });
+
+  // #16: OWASP CSV-injection policy. Never delete characters; prefix risky cells with '.
+  it.each([
+    ['negative integer', '-125', '-125'],
+    ['negative decimal', '-3.5', '-3.5'],
+    ['plain text', 'Alice', 'Alice'],
+    ['leading =', '=1+1', "'=1+1"],
+    ['leading +', '+Bob', "'+Bob"],
+    ['leading - formula', '-1+1', "'-1+1"],
+    ['leading @', '@SUM(A1)', "'@SUM(A1)"],
+    ['tab-prefixed formula', '\t=cmd', "'\t=cmd"],
+    ['space-prefixed formula', ' =1+1', "' =1+1"],
+    ['CR-prefixed formula', '\r=cmd', "' =cmd"],
+    ['CR-prefixed text (classified before newline normalization)', '\rhello', "' hello"],
+    ['tab-prefixed text', '\thello', "'\thello"],
+    ['fullwidth = (some locales treat it as a formula)', '＝1+1', "'＝1+1"],
+    ['fullwidth +', '＋1', "'＋1"],
+    ['fullwidth -', '－1', "'－1"],
+    ['fullwidth @', '＠SUM(A1)', "'＠SUM(A1)"],
+    ['comma is quoted', 'a,b', '"a,b"'],
+    ['semicolon is quoted (semicolon-separator locales)', 'x;=1+1', '"x;=1+1"'],
+    ['quote is escaped', 'say "hi"', '"say ""hi"""'],
+    ['quoted formula', '=HYPERLINK("x")', '"\'=HYPERLINK(""x"")"'],
+  ])('CSV export: %s', async (_label, input, expected) => {
+    const user = userEvent.setup();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const OriginalBlob = globalThis.Blob;
+    const blobSpy = vi.fn();
+    class MockBlob extends OriginalBlob {
+      constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+        blobSpy(parts, options);
+        super(parts, options);
+      }
+    }
+    vi.stubGlobal('Blob', MockBlob);
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+
+    render(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        data={[{ id: 1, name: input, age: -7, email: 'e@test.com', city: 'X' }]}
+        rowKey="id"
+        exportCsv
+      />
+    );
+    await user.click(screen.getByLabelText('Export table data to CSV'));
+
+    const dataLine = String(blobSpy.mock.calls[0][0][0]).split('\r\n')[1];
+    expect(dataLine).toBe(`${expected},-7,e@test.com,X`);
   });
 
   it('moves focus between grid cells with arrow keys', () => {
@@ -2216,5 +2266,1002 @@ describe('Target size — WCAG 2.5.8 (F6)', () => {
     const rule = ruleFor(readCss(), '.rlt-pagination {');
     expect(rule).toMatch(/padding:\s*var\(--rlt-pagination-padding,\s*12px 16px\)/);
     expect(rule).not.toMatch(/padding:\s*12px 0;/);
+  });
+});
+
+// --------------------------------
+// REMOTE FETCH INVARIANTS (#14)
+// --------------------------------
+
+describe('Remote fetch invariants (#14)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const JSON_HEADERS = {
+    get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+  };
+
+  /** fetch mock that never resolves and records each call's AbortSignal. */
+  function mockPendingFetch(): AbortSignal[] {
+    const signals: AbortSignal[] = [];
+    global.fetch = vi.fn().mockImplementation(
+      (_url: string, opts?: RequestInit) =>
+        new Promise(() => {
+          if (opts?.signal) signals.push(opts.signal);
+        })
+    );
+    return signals;
+  }
+
+  // -- [4] abort on cleanup + timeout covers the body --
+
+  it('aborts the in-flight request on unmount', async () => {
+    const signals = mockPendingFetch();
+    const { unmount } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0].aborted).toBe(false);
+    unmount();
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it('aborts the previous request when url changes', async () => {
+    const signals = mockPendingFetch();
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  it('times out when headers arrive but the body stalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => new Promise<string>(() => {}), // body never arrives
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/stall" rowKey="id" />
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    vi.advanceTimersByTime(31_000);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Request timed out');
+    }, { timeout: 5_000 });
+  }, 10_000);
+
+  // -- [5] 10 MB cap counted in bytes, enforced while streaming --
+
+  const CAP = 10_000_000;
+
+  /** Response mock whose body is streamed through a reader in fixed-size chunks. */
+  function mockStreamedFetch(
+    bytes: Uint8Array,
+    opts: { chunkSize?: number; contentLength?: string } = {}
+  ): {
+    reads: () => number;
+    text: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof vi.fn>;
+    signals: AbortSignal[];
+  } {
+    const chunkSize = opts.chunkSize ?? 1_000_000;
+    let offset = 0;
+    let readCount = 0;
+    const signals: AbortSignal[] = [];
+    const text = vi.fn(() => Promise.resolve(new TextDecoder().decode(bytes)));
+    const cancel = vi.fn(() => Promise.resolve());
+    global.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: {
+          get: (name: string) => {
+            const n = name.toLowerCase();
+            if (n === 'content-type') return 'application/json';
+            if (n === 'content-length') return opts.contentLength ?? null;
+            return null;
+          },
+        },
+        text,
+        body: {
+          getReader: () => ({
+            read: () => {
+              readCount++;
+              if (offset >= bytes.length) return Promise.resolve({ done: true, value: undefined });
+              const value = bytes.subarray(offset, offset + chunkSize);
+              offset += chunkSize;
+              return Promise.resolve({ done: false, value });
+            },
+            cancel,
+            releaseLock: () => {},
+          }),
+        },
+      });
+    });
+    return { reads: () => readCount, text, cancel, signals };
+  }
+
+  /** A one-row JSON array whose name is `count` euro signs (3 bytes each in UTF-8). */
+  function euroRow(count: number): string {
+    return `[{"id":1,"name":"${'€'.repeat(count)}","age":1,"email":"e","city":"c"}]`;
+  }
+
+  it('rejects before reading the body when Content-Length exceeds the cap', async () => {
+    const m = mockStreamedFetch(new TextEncoder().encode('[]'), { contentLength: String(CAP + 1) });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/cl" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    });
+    expect(m.reads()).toBe(0);
+    expect(m.text).not.toHaveBeenCalled();
+    expect(m.signals[0].aborted).toBe(true);
+  });
+
+  it('aborts a streamed body once it crosses the byte cap (multi-byte chars)', async () => {
+    // ~3.4M characters but ~10.2M UTF-8 bytes: under the cap in UTF-16 units, over it in bytes.
+    const body = euroRow(3_400_000);
+    expect(body.length).toBeLessThan(CAP);
+    const bytes = new TextEncoder().encode(body);
+    expect(bytes.length).toBeGreaterThan(CAP);
+
+    const m = mockStreamedFetch(bytes);
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/big" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    });
+    // 11 chunks of 1 MB: the 11th crosses the cap, so the reader stops there (no final done read).
+    expect(m.reads()).toBe(11);
+    expect(m.cancel).toHaveBeenCalledTimes(1);
+    expect(m.text).not.toHaveBeenCalled();
+    expect(m.signals[0].aborted).toBe(true);
+  }, 30_000);
+
+  it('accepts a streamed body just under the byte cap', async () => {
+    const body = euroRow(3_333_300);
+    const bytes = new TextEncoder().encode(body);
+    expect(bytes.length).toBeLessThanOrEqual(CAP);
+    expect(bytes.length).toBeGreaterThan(CAP - 1_000);
+
+    // Odd chunk size so chunk boundaries split multi-byte characters.
+    mockStreamedFetch(bytes, { chunkSize: 999_999 });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/ok" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('grid')).toBeInTheDocument();
+    }, { timeout: 20_000 });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const cell = screen.getAllByRole('gridcell').find((c) => c.textContent?.startsWith('€'));
+    expect(cell?.textContent).toBe('€'.repeat(3_333_300));
+  }, 30_000);
+
+  it('counts bytes, not characters, when falling back to response.text()', async () => {
+    const body = euroRow(3_400_000);
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => Promise.resolve(body),
+    });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/text" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    }, { timeout: 20_000 });
+  }, 30_000);
+
+  /** A one-row JSON array padded with ASCII to exactly `bytes` UTF-8 bytes. */
+  function rowOfBytes(bytes: number): Uint8Array {
+    const head = '[{"id":1,"name":"';
+    const tail = '","age":1,"email":"e","city":"c"}]';
+    return new TextEncoder().encode(head + 'a'.repeat(bytes - head.length - tail.length) + tail);
+  }
+
+  it('accepts a body of exactly 10,000,000 bytes', async () => {
+    const bytes = rowOfBytes(CAP);
+    expect(bytes.length).toBe(CAP);
+    const m = mockStreamedFetch(bytes);
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/eq" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('grid')).toBeInTheDocument();
+    }, { timeout: 20_000 });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(m.cancel).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('rejects a body of 10,000,001 bytes', async () => {
+    const bytes = rowOfBytes(CAP + 1);
+    expect(bytes.length).toBe(CAP + 1);
+    const m = mockStreamedFetch(bytes);
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/over" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Response too large');
+    }, { timeout: 20_000 });
+    expect(m.cancel).toHaveBeenCalledTimes(1);
+  }, 30_000);
+
+  it('times out when a streamed reader.read() stalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => Promise.resolve('[]'),
+      body: {
+        getReader: () => ({
+          read: () => new Promise(() => {}), // ignores the abort signal
+          cancel: () => Promise.resolve(),
+          releaseLock: () => {},
+        }),
+      },
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/stall-stream" rowKey="id" />
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    vi.advanceTimersByTime(31_000);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Request timed out');
+    }, { timeout: 5_000 });
+  }, 10_000);
+
+  it('aborts an error response so its unread body stops downloading', async () => {
+    const signals: AbortSignal[] = [];
+    global.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return Promise.resolve({
+        ok: false,
+        status: 500,
+        statusText: 'Server Error',
+        headers: JSON_HEADERS,
+        text: () => new Promise<string>(() => {}),
+      });
+    });
+    render(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/500" rowKey="id" />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('HTTP 500');
+    });
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  // -- stale requests must never write state --
+
+  function okResponse(rows: unknown) {
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: JSON_HEADERS,
+      text: () => Promise.resolve(JSON.stringify(rows)),
+    };
+  }
+
+  /**
+   * fetch mock settled by hand. With `rejectOnAbort`, aborting rejects with AbortError
+   * (like a real fetch); without it, only the effect's cancelled guard can stop the call.
+   */
+  function mockControlledFetch(rejectOnAbort: boolean) {
+    const calls: { signal?: AbortSignal; resolve: (rows: unknown) => void; reject: (e: unknown) => void }[] = [];
+    global.fetch = vi.fn().mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise((resolve, reject) => {
+          calls.push({ signal: init?.signal ?? undefined, resolve: (rows) => resolve(okResponse(rows)), reject });
+          if (rejectOnAbort) {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('The operation was aborted.', 'AbortError'))
+            );
+          }
+        })
+    );
+    return calls;
+  }
+
+  const oneRow = (name: string) => [{ id: 1, name, age: 1, email: 'e', city: 'c' }];
+
+  async function flush() {
+    await act(async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+  }
+
+  it('ignores a stale success whose body was read just before the url was removed', async () => {
+    // Remove the url (effect cleanup) from inside JSON.parse: after the body read finished,
+    // before the success write. Only the cancelled guard can stop that write, and with no
+    // url nothing overwrites it.
+    const firstBody = JSON.stringify(oneRow('First'));
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true, status: 200, statusText: 'OK', headers: JSON_HEADERS, text: () => Promise.resolve(firstBody),
+    });
+    let removeUrl: () => void = () => {};
+    const realParse = JSON.parse;
+    vi.spyOn(JSON, 'parse').mockImplementation((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+      if (text === firstBody) removeUrl();
+      return realParse(text, reviver);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" emptyMessage="Nothing" />
+    );
+    removeUrl = () => {
+      removeUrl = () => {};
+      rerender(<Table<TestItem> columns={TEST_COLUMNS} rowKey="id" emptyMessage="Nothing" />);
+    };
+    await waitFor(() => expect(JSON.parse).toHaveBeenCalledWith(firstBody));
+    await flush();
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
+    expect(screen.getByText('Nothing')).toBeInTheDocument();
+  });
+
+  it('ignores a stale failure that settles after the url changed', async () => {
+    const calls = mockControlledFetch(false);
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    rerender(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />);
+    await waitFor(() => expect(calls).toHaveLength(2));
+
+    calls[1].resolve(oneRow('Second'));
+    await waitFor(() => expect(screen.getByText('Second')).toBeInTheDocument());
+
+    calls[0].reject(new Error('late failure'));
+    await flush();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Second')).toBeInTheDocument();
+  });
+
+  it('ignores the abort rejection of the replaced request while the new one loads', async () => {
+    const calls = mockControlledFetch(true);
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    rerender(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0].signal?.aborted).toBe(true);
+    await flush();
+    // Call 0 rejected with AbortError; it must not show "timed out" or end the new loading state.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    calls[1].resolve(oneRow('Second'));
+    await waitFor(() => expect(screen.getByText('Second')).toBeInTheDocument());
+  });
+
+  // -- [19] local data replaces a failed or in-flight URL fetch --
+
+  it('shows local data after a failed URL fetch', async () => {
+    mockFetchError('Network error');
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/fail" rowKey="id" />
+    );
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+
+    rerender(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        url="https://api.example.com/fail"
+        data={TEST_DATA}
+        rowKey="id"
+      />
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+  });
+
+  it('shows local data and aborts when data replaces an in-flight URL fetch', async () => {
+    const signals = mockPendingFetch();
+    const { rerender } = render(
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/slow" rowKey="id" />
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    rerender(
+      <Table<TestItem>
+        columns={TEST_COLUMNS}
+        url="https://api.example.com/slow"
+        data={TEST_DATA}
+        rowKey="id"
+      />
+    );
+    expect(signals[0].aborted).toBe(true);
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+  });
+});
+
+// --------------------------------
+// #15 - SORT-KEY, ROW-KEY, CLASSNAME INVARIANTS
+// --------------------------------
+
+describe('Invariants (#15)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  type Loose = Record<string, unknown>;
+
+  // [6] A controlled sortState bypasses handleSort, so sortedData must validate the key too.
+  it('[6] controlled sortState with a denylisted key returns data unsorted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rows: Loose[] = [{ constructor: 'b' }, { constructor: 'a' }];
+    const { result } = renderHook(() =>
+      useSort(rows, undefined, { key: 'constructor', direction: 'asc' }),
+    );
+    expect(result.current.sortedData).toBe(rows);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('[6] controlled sortState with a non-word key returns data unsorted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rows: Loose[] = [{ 'a-b': 2 }, { 'a-b': 1 }];
+    const { result } = renderHook(() => useSort(rows, undefined, { key: 'a-b', direction: 'asc' }));
+    expect(result.current.sortedData).toBe(rows);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('[6] sorting reads own properties only (inherited values are treated as missing)', () => {
+    const own = { id: 1, rank: 'z' };
+    const inherited = Object.assign(Object.create({ rank: 'a' }) as Loose, { id: 2 });
+    const { result } = renderHook(() =>
+      useSort<Loose>([own, inherited], undefined, { key: 'rank', direction: 'asc' }),
+    );
+    // Inherited 'a' would sort first; own-only reads make it missing, so it sorts last.
+    expect(result.current.sortedData.map((r) => r.id)).toEqual([1, 2]);
+  });
+
+  // [7] One own-property, primitive-only, length-checked row-key extractor everywhere.
+  const SEL_COLUMNS: ColumnDef<Loose>[] = [{ key: 'c-name', path: 'name', label: 'Name' }];
+
+  it('[7] Table row keys ignore inherited rowKey values', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const proto = { id: 'x' };
+    const a = Object.assign(Object.create(proto) as Loose, { name: 'A' });
+    const b = Object.assign(Object.create(proto) as Loose, { name: 'B' });
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    expect(screen.queryByLabelText('Select row x')).toBeNull();
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] non-primitive rowKey values fall back to the index', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: { n: 1 }, name: 'A' };
+    const b: Loose = { id: { n: 2 }, name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] null rowKey values fall back to the index in Table and useSelection alike', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: null, name: 'A' };
+    const b: Loose = { id: null, name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] rowKey values longer than 512 characters fall back to the index (select-all still works)', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: `${'k'.repeat(600)}1`, name: 'A' };
+    const b: Loose = { id: `${'k'.repeat(600)}2`, name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    expect(screen.getByLabelText('Select row 0')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Select all rows'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a, b]);
+  });
+
+  it('[7] useSelection keys ignore inherited and non-primitive values', () => {
+    const inherited = Object.create({ id: 7 }) as Loose;
+    const objectKey: Loose = { id: { n: 1 } };
+    const onSelectionChange = vi.fn();
+    const { result } = renderHook(() => useSelection<Loose>([inherited, objectKey], 'id', onSelectionChange));
+    act(() => result.current.handleSelect('1')); // standalone hook keeps the 2.x String(index) fallback
+    expect(onSelectionChange).toHaveBeenLastCalledWith([objectKey]);
+    expect(result.current.selectedRows).toEqual([objectKey]);
+  });
+
+  // Codex #15 review: fallback keys must never collide with real keys.
+  it('[7] a fallback row never shares a key with a real "0" id', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a: Loose = { id: 'x'.repeat(513), name: 'A' };
+    const b: Loose = { id: '0', name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    // Both rows read "row 0" to a screen reader (index 0 and id "0"), but they are distinct rows.
+    const boxes = screen.getAllByLabelText('Select row 0');
+    expect(boxes).toHaveLength(2);
+    await user.click(boxes[1]);
+    expect(onSelectionChange).toHaveBeenLastCalledWith([b]);
+    expect(boxes[0]).not.toBeChecked();
+    const dupKeyWarnings = errorSpy.mock.calls.filter((c) => String(c[0]).includes('same key'));
+    expect(dupKeyWarnings).toHaveLength(0);
+    errorSpy.mockRestore();
+  });
+
+  it('[7] in Table, a real key starting with NUL is treated as unusable', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: '\u0000row:1', name: 'A' };
+    const b: Loose = { id: null, name: 'B' }; // fallback key for index 1 is "\u0000row:1"
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 1'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([b]);
+    expect(screen.getByLabelText('Select row 0')).not.toBeChecked();
+  });
+
+  it('[7] standalone controlled useSelection matches NUL-prefixed ids by key, as in 2.2.x', () => {
+    const onSelectionChange = vi.fn();
+    const row: Loose = { id: '\u0000x', name: 'A' };
+    const copy: Loose = { id: '\u0000x', name: 'A' }; // a different object with the same id
+    const { result } = renderHook(() => useSelection<Loose>([row], 'id', onSelectionChange, [copy]));
+    expect(result.current.selectedRows).toEqual([row]);
+    expect(result.current.isAllSelected).toBe(true);
+  });
+
+  it('[7] standalone useSelection selects a row without the property by String(index)', () => {
+    const onSelectionChange = vi.fn();
+    const a = { name: 'A' } as Loose; // no id property at all (2.2.x contract)
+    const b: Loose = { id: 'b', name: 'B' };
+    const { result } = renderHook(() => useSelection<Loose>([a, b], 'id', onSelectionChange));
+    act(() => result.current.handleSelect('0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] standalone useSelection keeps the 2.x String(index) fallback contract', () => {
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: null, name: 'A' };
+    const b: Loose = { id: 'b', name: 'B' };
+    const { result } = renderHook(() => useSelection<Loose>([a, b], 'id', onSelectionChange));
+    act(() => result.current.handleSelect('0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+    expect(result.current.selectedRows).toEqual([a]);
+  });
+
+  it('[7] controlled selection keeps rows that use an index fallback', async () => {
+    const user = userEvent.setup();
+    const a: Loose = { id: null, name: 'A' };
+    const b: Loose = { id: { n: 2 }, name: 'B' };
+    const c: Loose = { id: 'c', name: 'C' };
+    function Parent() {
+      const [sel, setSel] = useState<Loose[]>([]);
+      return (
+        <Table<Loose>
+          columns={SEL_COLUMNS}
+          data={[a, b, c]}
+          rowKey="id"
+          isSelectable
+          selectedRows={sel}
+          onSelectionChange={setSel}
+        />
+      );
+    }
+    render(<Parent />);
+    await user.click(screen.getByLabelText('Select all rows'));
+    expect(screen.getByLabelText('Select row 0')).toBeChecked();
+    expect(screen.getByLabelText('Select row 1')).toBeChecked();
+    expect(screen.getByLabelText('Select row c')).toBeChecked();
+    // A single click on a fallback row toggles it off (it was retained as selected).
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(screen.getByLabelText('Select row 0')).not.toBeChecked();
+    expect(screen.getByLabelText('Select row 1')).toBeChecked();
+  });
+
+  it('[7] fallback keys on page 2 select the clicked row, not a page-1 row', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const rows: Loose[] = [
+      { id: null, name: 'A' },
+      { id: null, name: 'B' },
+      { id: null, name: 'C' },
+    ];
+    render(
+      <Table<Loose>
+        columns={SEL_COLUMNS}
+        data={rows}
+        rowKey="id"
+        isSelectable
+        pageSize={2}
+        page={2}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    await user.click(screen.getByLabelText('Select row 2'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([rows[2]]);
+    expect(screen.getByLabelText('Select row 2')).toBeChecked();
+  });
+
+  it('[7] a throwing rowKey getter falls back to the index', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a = { name: 'A' } as Loose;
+    Object.defineProperty(a, 'id', { enumerable: true, get: () => { throw new Error('boom'); } });
+    const b: Loose = { id: 'b', name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] expansion panel ids stay unique when a keyless row index equals a real id', async () => {
+    const user = userEvent.setup();
+    const rows: Loose[] = [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+      { id: null, name: 'C' }, // index 2
+      { id: '2', name: 'D' },
+    ];
+    render(
+      <Table<Loose>
+        columns={SEL_COLUMNS}
+        data={rows}
+        rowKey="id"
+        pageSize={2}
+        page={2}
+        expandable={{ render: (r: Loose) => <span>detail {String(r.name)}</span> }}
+      />,
+    );
+    const buttons = screen.getAllByRole('button', { name: /Expand row 2/ });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[0]);
+    await user.click(buttons[1]);
+    const ids = buttons.map((b) => b.getAttribute('aria-controls'));
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) {
+      expect(id).not.toContain('\u0000');
+      expect(document.getElementById(id as string)).not.toBeNull();
+    }
+  });
+
+  // [52] A rejected column.className is not emitted at all.
+  it('[52] a className that fails validation is not emitted on th or td', () => {
+    const cols: ColumnDef<TestItem>[] = [
+      { key: 'c-name', path: 'name', label: 'Name', className: 'bad;color:red' },
+    ];
+    render(<Table<TestItem> columns={cols} data={[TEST_DATA[0]]} rowKey="id" />);
+    const th = screen.getByRole('columnheader', { name: /Name/ });
+    const td = screen.getByRole('gridcell', { name: 'Alice' });
+    expect(th.getAttribute('class') ?? '').toBe('');
+    expect(td.getAttribute('class') ?? '').toBe('');
+  });
+
+  it('[52] a valid className keeps its current output exactly', () => {
+    const cols: ColumnDef<TestItem>[] = [
+      { key: 'c-name', path: 'name', label: 'Name', className: 'foo bar-baz' },
+    ];
+    render(<Table<TestItem> columns={cols} data={[TEST_DATA[0]]} rowKey="id" />);
+    expect(screen.getByRole('columnheader', { name: /Name/ }).className).toBe('rlt-th-foo foo bar-baz');
+    expect(screen.getByRole('gridcell', { name: 'Alice' }).className).toBe('rlt-td-foo foo bar-baz');
+  });
+
+  // [24] Non-number-coercible cells must not crash the comparator.
+  it('[24] sorting symbol-valued and null-prototype cells does not throw', () => {
+    const rows: Loose[] = [
+      { id: 1, v: Symbol('b') },
+      { id: 2, v: Object.create(null) },
+      { id: 3, v: Symbol('a') },
+      { id: 4, v: 5 },
+    ];
+    const { result } = renderHook(() => useSort<Loose>(rows));
+    expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
+    expect(result.current.sortedData).toHaveLength(4);
+  });
+
+  it('[24] sorting converts a cell value once per comparison', () => {
+    let calls = 0;
+    // Numeric on odd conversions, throws on even ones: a second conversion in the same
+    // comparison would throw.
+    const flaky = {
+      [Symbol.toPrimitive]: () => {
+        calls++;
+        if (calls % 2 === 0) throw new Error('second conversion');
+        return 3;
+      },
+    };
+    const { result } = renderHook(() => useSort<Loose>([{ id: 1, v: flaky }, { id: 2, v: 1 }]));
+    expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
+    expect(result.current.sortedData.map((r) => r.id)).toEqual([2, 1]);
+  });
+
+  it('[24] sorting survives throwing conversions and getters', () => {
+    const callable = Object.assign(() => 0, {
+      [Symbol.toPrimitive]: () => {
+        throw new Error('no primitive');
+      },
+    });
+    const throwingGetter = { id: 9 } as Loose;
+    Object.defineProperty(throwingGetter, 'v', { enumerable: true, get: () => { throw new Error('getter'); } });
+    const rows: Loose[] = [{ id: 2, v: 1 }, { id: 3, v: callable }, throwingGetter, { id: 4, v: 0 }];
+    const { result } = renderHook(() => useSort<Loose>(rows));
+    expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
+    expect(result.current.sortedData).toHaveLength(4);
+    // The throwing getter reads as missing, so that row sorts last.
+    expect(result.current.sortedData[3]).toBe(throwingGetter);
+  });
+});
+
+// --------------------------------
+// #21 - PAGINATION NORMALIZATION, EMPTY FILTERED STATE, COMPARATOR ANTISYMMETRY
+// --------------------------------
+
+describe('Pagination, empty state and comparator (#21)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // [21] The stored / controlled page follows the clamped page.
+  it('[21] uncontrolled: clamping persists, so clearing the search does not jump back', async () => {
+    const user = userEvent.setup();
+    renderTable({ data: LARGE_DATA, pageSize: 10, isSearchable: true });
+
+    await user.click(screen.getByLabelText('Page 5'));
+    expect(screen.getByText(/Showing 41-50 of 50 results/)).toBeInTheDocument();
+
+    const search = screen.getByLabelText('Search table data');
+    await user.type(search, 'User 7');
+    // "User 7" only: one page
+    expect(screen.getByText(/Showing 1-1 of 1 results/)).toBeInTheDocument();
+
+    await user.clear(search);
+    expect(screen.getByText(/Showing 1-10 of 50 results/)).toBeInTheDocument();
+  });
+
+  it('[21] controlled: onPageChange reports the clamped page once per change', () => {
+    const onPageChange = vi.fn();
+    const { rerender } = renderTable({ data: LARGE_DATA, pageSize: 10, page: 5, onPageChange });
+    expect(onPageChange).not.toHaveBeenCalled();
+
+    // Data shrinks to 2 pages while the parent still says page 5.
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 15)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />,
+    );
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+    expect(onPageChange).toHaveBeenLastCalledWith(2);
+
+    // Parent ignores the callback; the row count changes (16) but the clamp is still 5 -> 2,
+    // so the effect reruns and the guard must suppress a second call.
+    rerender(
+      <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 16)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />,
+    );
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('[21] controlled: the clamp guard re-arms after the page becomes valid again', () => {
+    const onPageChange = vi.fn();
+    const props = { columns: TEST_COLUMNS, rowKey: 'id' as const, pageSize: 10, page: 5, onPageChange };
+    const { rerender } = render(<Table<TestItem> {...props} data={LARGE_DATA.slice(0, 15)} />);
+    expect(onPageChange.mock.calls).toEqual([[2]]);
+    rerender(<Table<TestItem> {...props} data={LARGE_DATA} />); // page 5 valid again
+    rerender(<Table<TestItem> {...props} data={LARGE_DATA.slice(0, 15)} />); // clamps again
+    expect(onPageChange.mock.calls).toEqual([[2], [2]]);
+  });
+
+  it('[21] controlled: no clamp is reported while there are 0 rows', () => {
+    const onPageChange = vi.fn();
+    const props = { columns: TEST_COLUMNS, rowKey: 'id' as const, pageSize: 10, page: 3, onPageChange };
+    const { rerender } = render(<Table<TestItem> {...props} data={[]} />);
+    expect(onPageChange).not.toHaveBeenCalled();
+    rerender(<Table<TestItem> {...props} data={LARGE_DATA} />); // the page from the URL survives
+    expect(onPageChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/Showing 21-30 of 50 results/)).toBeInTheDocument();
+  });
+
+  it('[21] controlled: StrictMode reports a clamp once', () => {
+    const onPageChange = vi.fn();
+    render(
+      <React.StrictMode>
+        <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 15)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />
+      </React.StrictMode>,
+    );
+    expect(onPageChange.mock.calls).toEqual([[2]]);
+  });
+
+  it('[21] controlled: a handler added later still receives a pending clamp', () => {
+    const onPageChange = vi.fn();
+    const props = { columns: TEST_COLUMNS, rowKey: 'id' as const, pageSize: 10, page: 5, data: LARGE_DATA.slice(0, 15) };
+    const { rerender } = render(<Table<TestItem> {...props} />);
+    rerender(<Table<TestItem> {...props} onPageChange={onPageChange} />);
+    expect(onPageChange.mock.calls).toEqual([[2]]);
+  });
+
+  it('[21] uncontrolled clamp is stored even after a controlled phase hit the same clamp', () => {
+    function hookProps(rows: number, page: number | undefined) {
+      return { data: LARGE_DATA.slice(0, rows), page };
+    }
+    const onPageChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ data, page }: { data: TestItem[]; page: number | undefined }) => usePagination(data, 10, onPageChange, page),
+      { initialProps: hookProps(50, undefined) },
+    );
+    act(() => result.current.goToPage(5));
+    onPageChange.mockClear();
+    rerender(hookProps(50, 5)); // controlled, page 5
+    rerender(hookProps(15, 5)); // clamps 5 -> 2; the parent ignores it
+    expect(onPageChange.mock.calls).toEqual([[2]]); // the controlled guard now holds "5:2"
+    rerender(hookProps(15, undefined)); // back to uncontrolled with internal page 5
+    expect(result.current.currentPage).toBe(2);
+    rerender(hookProps(50, undefined)); // must not jump back to page 5
+    expect(result.current.currentPage).toBe(2);
+  });
+
+  it('[21] controlled: a parent that follows onPageChange settles on the clamped page', () => {
+    const onPage = vi.fn();
+    function Wrapper({ rows }: { rows: TestItem[] }) {
+      const [page, setPage] = useState(5);
+      return (
+        <Table<TestItem>
+          columns={TEST_COLUMNS}
+          data={rows}
+          rowKey="id"
+          pageSize={10}
+          page={page}
+          onPageChange={(p) => { onPage(p); setPage(p); }}
+        />
+      );
+    }
+    const { rerender } = render(<Wrapper rows={LARGE_DATA} />);
+    rerender(<Wrapper rows={LARGE_DATA.slice(0, 15)} />);
+    expect(onPage.mock.calls).toEqual([[2]]);
+    rerender(<Wrapper rows={LARGE_DATA} />);
+    expect(screen.getByText(/Showing 11-20 of 50 results/)).toBeInTheDocument();
+  });
+
+  // [22] page and pageSize are normalized to finite positive integers.
+  it('[22] fractional pageSize is floored', () => {
+    const { result } = renderHook(() => usePagination(LARGE_DATA, 10.5));
+    expect(result.current.totalPages).toBe(5);
+    expect(result.current.paginatedData).toHaveLength(10);
+    expect(result.current.endIndex).toBe(10);
+  });
+
+  it('[22] NaN / Infinity pageSize disables paging', () => {
+    for (const size of [NaN, Infinity, -Infinity]) {
+      const { result } = renderHook(() => usePagination(LARGE_DATA, size));
+      expect(result.current.totalPages).toBe(1);
+      expect(result.current.paginatedData).toHaveLength(50);
+      expect(result.current.startIndex).toBe(0);
+      expect(result.current.endIndex).toBe(50);
+    }
+  });
+
+  it('[22] fractional and NaN page values are normalized', () => {
+    const frac = renderHook(() => usePagination(LARGE_DATA, 10, undefined, 2.7));
+    expect(frac.result.current.currentPage).toBe(2);
+    expect(frac.result.current.paginatedData[0].id).toBe(11);
+    expect(frac.result.current.startIndex).toBe(11);
+
+    const nan = renderHook(() => usePagination(LARGE_DATA, 10, undefined, NaN));
+    expect(nan.result.current.currentPage).toBe(1);
+    expect(nan.result.current.paginatedData[0].id).toBe(1);
+    expect(nan.result.current.pageNumbers).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('[22] goToPage normalizes its argument', () => {
+    const onPageChange = vi.fn();
+    const { result } = renderHook(() => usePagination(LARGE_DATA, 10, onPageChange));
+    act(() => result.current.goToPage(3.9));
+    expect(result.current.currentPage).toBe(3);
+    act(() => result.current.goToPage(NaN));
+    expect(result.current.currentPage).toBe(1);
+    expect(onPageChange.mock.calls).toEqual([[3], [1]]);
+  });
+
+  it('[22] Table hides pagination controls for a non-finite pageSize', () => {
+    renderTable({ data: LARGE_DATA, pageSize: Infinity });
+    expect(screen.queryByRole('navigation', { name: 'Table pagination' })).toBeNull();
+  });
+
+  // [30] Zero search matches over non-empty data shows emptyMessage.
+  it('[30] shows emptyMessage when the search matches nothing', async () => {
+    const user = userEvent.setup();
+    renderTable({ isSearchable: true, emptyMessage: 'Nothing here!' });
+    await user.type(screen.getByLabelText('Search table data'), 'zzzz-no-match');
+    expect(screen.getByText('Nothing here!')).toBeInTheDocument();
+    // The search box stays so the user can change the query.
+    expect(screen.getByLabelText('Search table data')).toBeInTheDocument();
+  });
+
+  // Codex #21 [3]: numbers order before text, so mixed columns have one consistent order.
+  it('[23] mixed numeric and text values sort transitively (numbers first)', () => {
+    const rows = [
+      { id: 1, v: '1a' },
+      { id: 2, v: '10' },
+      { id: 3, v: '2' },
+    ];
+    for (const perm of [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const data = perm.map((i) => rows[i]);
+      const asc = renderHook(() => useSort(data, undefined, { key: 'v', direction: 'asc' }));
+      expect(asc.result.current.sortedData.map((r) => r.v)).toEqual(['2', '10', '1a']);
+      const desc = renderHook(() => useSort(data, undefined, { key: 'v', direction: 'desc' }));
+      expect(desc.result.current.sortedData.map((r) => r.v)).toEqual(['1a', '10', '2']);
+    }
+  });
+
+  // [23] Comparator antisymmetry for nullish values.
+  it('[23] nullish values sort last in both directions, keeping their relative order', () => {
+    const rows = [
+      { id: 1, v: null },
+      { id: 2, v: 'b' },
+      { id: 3, v: undefined },
+      { id: 4, v: 'a' },
+      { id: 5, v: null },
+    ];
+    const asc = renderHook(() => useSort(rows, undefined, { key: 'v', direction: 'asc' }));
+    expect(asc.result.current.sortedData.map((r) => r.id)).toEqual([4, 2, 1, 3, 5]);
+    const desc = renderHook(() => useSort(rows, undefined, { key: 'v', direction: 'desc' }));
+    expect(desc.result.current.sortedData.map((r) => r.id)).toEqual([2, 4, 1, 3, 5]);
+  });
+});
+
+describe('Comparator antisymmetry (#21 [23])', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('[23] two nullish values compare equal in both argument orders', () => {
+    type Row = { id: number; v: string | null | undefined };
+    const rows: Row[] = [{ id: 1, v: null }, { id: 2, v: undefined }, { id: 3, v: 'a' }];
+    let comparator: ((a: Row, b: Row) => number) | undefined;
+    const realSort = Array.prototype.sort;
+    vi.spyOn(Array.prototype, 'sort').mockImplementation(function (this: Row[], fn?: (a: Row, b: Row) => number) {
+      comparator = fn;
+      return realSort.call(this, fn) as Row[];
+    } as typeof Array.prototype.sort);
+
+    for (const direction of ['asc', 'desc'] as const) {
+      comparator = undefined;
+      renderHook(() => useSort(rows, undefined, { key: 'v', direction }));
+      expect(comparator).toBeDefined();
+      const [nul, und, a] = rows;
+      expect(comparator!(nul, und)).toBe(0);
+      expect(comparator!(und, nul)).toBe(0);
+      // nullish still sorts last regardless of direction
+      expect(comparator!(nul, a)).toBeGreaterThan(0);
+      expect(comparator!(a, und)).toBeLessThan(0);
+    }
   });
 });

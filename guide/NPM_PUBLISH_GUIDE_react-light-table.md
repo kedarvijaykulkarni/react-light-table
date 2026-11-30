@@ -1,5 +1,7 @@
 # Step-by-Step Guide: Publishing `react-light-table` to npmjs.com
 
+> **Superseded.** This is the original April 2026 guide (v1.0.0 to v2.0.3) and is kept for history only. For current releases use [`NPM_PUBLISH.md`](NPM_PUBLISH.md).
+
 > **Repository:** https://github.com/kedarvijaykulkarni/react-light-table
 > **Target:** Publish as a public npm package so developers can run `npm install react-light-table`
 > **Date:** April 2026

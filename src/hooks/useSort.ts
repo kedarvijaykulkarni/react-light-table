@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import type { SortState } from '../Table/Table.types';
-import { toComparableString, isNumericValue } from '../utils/helpers';
+import { toComparableString, toNumberOrNaN, getOwnValue } from '../utils/helpers';
 
 interface UseSortResult<T> {
   sortState: SortState;
@@ -19,10 +19,42 @@ const SAFE_SORT_KEY_PATTERN = /^\w+$/;
 /** Denylist of dangerous prototype-access key prefixes (CWE-1321) */
 const SORT_KEY_DENYLIST = /^(__|prototype$|constructor$)/;
 
+/** True when a sort key may be used for a flat own-property row lookup. */
+function isSafeSortKey(key: string): boolean {
+  return SAFE_SORT_KEY_PATTERN.test(key) && !SORT_KEY_DENYLIST.test(key);
+}
+
 /** Maximum dataset size before sort is skipped to prevent UI freeze (DoS guard - CWE-400) */
 export const MAX_SORTABLE_ROWS = 100_000;
 
-export function useSort<T extends Record<string, unknown>>(
+/**
+ * Sort state and sorted rows, as used inside `<Table>`. Usable on its own for custom tables.
+ *
+ * @param data - Rows to sort. Not mutated; a sorted copy is returned.
+ * @param onSort - Optional `(column, direction)` callback fired on every sort change.
+ * @param controlledState - Controlled {@link SortState}; when not `undefined` the hook is controlled.
+ * @param onSortChange - Called with the next {@link SortState}.
+ * @returns `sortState`, `sortedData`, `handleSort(key)`, `resetSort()` and `sortSkipped`.
+ *
+ * @remarks
+ * - `handleSort(key)` cycles `asc` then `desc`. Keys must match `/^\w+$/`, must not start
+ *   with `__` and must not be `constructor`/`prototype`; other keys log a warning and are
+ *   ignored. A controlled `sortState` with such a key leaves the data unsorted.
+ * - Only own row properties are compared (inherited ones read as missing).
+ * - Values are compared numerically when both are numeric, otherwise as
+ *   case-insensitive strings; numeric values order before text; `null`/`undefined` sort
+ *   last and compare equal to each other; objects compare as `''`; symbols, throwing
+ *   conversions and throwing getters never throw.
+ * - Above {@link MAX_SORTABLE_ROWS} (100,000) rows the data is returned unsorted and
+ *   `sortSkipped` is `true`.
+ *
+ * @example
+ * ```ts
+ * const { sortedData, sortState, handleSort } = useSort(rows);
+ * handleSort('name'); // asc, call again for desc
+ * ```
+ */
+export function useSort<T extends object>(
   data: T[],
   onSort?: (column: string, direction: 'asc' | 'desc') => void,
   /** Controlled sort state. When provided the hook is sort-controlled. */
@@ -41,7 +73,7 @@ export function useSort<T extends Record<string, unknown>>(
       // Key sanitisation - reject non-word keys AND dangerous __ prefixed names (prevents __proto__ pollution).
       // A rejected key is ignored (warn + no-op) rather than thrown: an onClick handler that throws
       // would surface as an unhandled error in the consuming app.
-      if (!SAFE_SORT_KEY_PATTERN.test(key) || SORT_KEY_DENYLIST.test(key)) {
+      if (!isSafeSortKey(key)) {
         console.warn(
           `[useSort] Ignoring unsupported sort key "${key}". Sort keys must match ${String(SAFE_SORT_KEY_PATTERN)} ` +
             `and must not be prototype-access names; the column path is used for a flat row[key] lookup.`
@@ -98,18 +130,38 @@ export function useSort<T extends Record<string, unknown>>(
     const key = sortState.key;
     const direction = sortState.direction;
 
-    return [...data].sort((a, b) => {
-      const valA = a[key];
-      const valB = b[key];
+    // Re-validate here: a controlled sortState never passes through handleSort (CWE-1321).
+    if (!isSafeSortKey(key)) {
+      console.warn(`[useSort] Ignoring unsupported sort key "${key}"; returning unsorted data.`);
+      return data;
+    }
 
-      // Handle null/undefined - push them to the end
-      if (valA === null || valA === undefined) return 1;
-      if (valB === null || valB === undefined) return -1;
+    return [...data].sort((a, b) => {
+      // Own properties only: inherited values (constructor, toString, ...) read as missing.
+      const valA = getOwnValue(a, key);
+      const valB = getOwnValue(b, key);
+
+      // Handle null/undefined - push them to the end in both directions; two nullish
+      // values compare equal so the comparator stays antisymmetric.
+      const nullA = valA === null || valA === undefined;
+      const nullB = valB === null || valB === undefined;
+      if (nullA || nullB) return nullA === nullB ? 0 : nullA ? 1 : -1;
 
       // Numeric comparison
-      if (isNumericValue(valA) && isNumericValue(valB)) {
-        const diff = Number(valA) - Number(valB);
+      // Convert once: a value's primitive conversion may differ (or throw) on a second call.
+      const numA = toNumberOrNaN(valA);
+      const numB = toNumberOrNaN(valB);
+      const isNumA = !isNaN(numA);
+      const isNumB = !isNaN(numB);
+      if (isNumA && isNumB) {
+        const diff = numA - numB;
         return direction === 'asc' ? diff : -diff;
+      }
+      // Mixed numeric and text: numbers order before text, so the comparator stays
+      // transitive ('2' < '10' < '1a' instead of a cycle).
+      if (isNumA !== isNumB) {
+        const order = isNumA ? -1 : 1;
+        return direction === 'asc' ? order : -order;
       }
 
       // String comparison
@@ -122,7 +174,7 @@ export function useSort<T extends Record<string, unknown>>(
 
   const sortSkipped =
     sortState.direction !== 'none' &&
-    !!sortState.key &&
+    isSafeSortKey(sortState.key) &&
     data.length > MAX_SORTABLE_ROWS;
 
   return { sortState, sortedData, handleSort, resetSort, sortSkipped };

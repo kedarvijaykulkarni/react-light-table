@@ -33,6 +33,32 @@ npm install @kedman1234/react-light-table
 
 **Note:** `react` (>=18.0.0) and `react-dom` (>=18.0.0) are required as peer dependencies.
 
+## What's New in 2.3.0
+
+- **Works in Next.js App Router** without a wrapper: both bundles start with `"use client"`.
+- **`interface` row types compile** (`interface User { ... }` no longer hits TS2344).
+- **`exports` map** with an ESM build for bundlers, plus a `styles.css` alias for the stylesheet.
+- **Safer `url` fetching:** the 30 s timeout covers the whole request, the 10 MB limit is counted in bytes while streaming, and requests are aborted on unmount, `url` change or switching to `data`.
+- **Safer CSV export:** negative numbers such as `-125` are kept, and more formula-injection forms are blocked.
+- **Pagination fixes:** clearing a search no longer jumps back to a stale page, and `emptyMessage` shows when a search matches nothing.
+- **AI-assistant docs:** [`llms.txt`](llms.txt) and JSDoc on the whole public API (shown in IDE hovers).
+
+### Upgrading from 2.2.x
+
+No API was removed, but check these behaviour changes:
+
+| Area | 2.2.x | 2.3.0 |
+|---|---|---|
+| Deep imports | Any `dist/...` path resolved | The root import, `dist/index`, explicit files such as `dist/table.css`, and `styles.css` resolve; other extensionless or directory imports (for example `dist/Table`) do not |
+| CSV cells | Some characters were deleted, so `-125` became `125` | Values are kept; risky cells get a `'` prefix and fields with `" , ; CR LF` are quoted |
+| Row keys in `<Table>` | `null` or object keys were stringified (`"null"`) | `null`, object, inherited, over-long (>512 chars) or NUL-prefixed keys fall back to an internal index key. Give every row a real unique `rowKey` |
+| Sorting | Mixed number/text columns had no consistent order | Numbers sort before text; `null`/`undefined` always last |
+| Controlled `page` | An out-of-range page was clamped silently | The clamped page is also reported once through `onPageChange` |
+| `emptyMessage` | Shown only when the data is empty | Also shown when a search matches nothing |
+| `url` size limit | 10,000,000 characters, checked after download | 10,000,000 bytes, checked while streaming |
+
+Standalone `useSelection` keeps its 2.x keys. See the [CHANGELOG](CHANGELOG.md) for the full list.
+
 ## LLM & Developer Guardrails (Common Pitfalls)
 
 These rules come from the source code. Code that breaks them compiles but misbehaves.
@@ -168,6 +194,8 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `pin` | `'left' \| 'right'` | No | Pin column to the left or right edge |
 | `formatter` | `(value, row) => ReactNode` | No | Simple cell transform (string/number output) |
 | `render` | `(value, row) => ReactNode` | No | Full JSX cell renderer - takes precedence over `formatter` |
+
+> **Sort order:** numeric values (including numeric strings) compare as numbers, other values as case-insensitive strings, numbers come before text, and `null`/`undefined` always sort last. Plain objects compare as empty strings (a `Date` compares by its timestamp).
 
 > **Sortable columns:** `path` is used as a flat `row[path]` lookup and must match `/^\w+$/` (word characters only, no dots, dashes or spaces), must not start with `__`, and must not be `constructor` or `prototype`. A `path` that fails this check logs a warning and the column simply does not sort — it never throws. For a derived or nested sort value, map your data to a flat key before passing it to the table.
 
@@ -442,6 +470,8 @@ Column resize handles are available on every visible column header. The grid fol
 />
 ```
 
+When a search or new data leaves the current page out of range, the table moves to the last valid page. A controlled `page` gets that page through `onPageChange` once, not while the table has 0 rows, so a page restored from the URL survives a fetch that starts empty. A fractional `pageSize` is rounded down; `NaN`, `Infinity` or a value below 1 turns paging off.
+
 ## Theming with CSS Variables
 
 Customize the entire look using CSS custom properties:
@@ -522,10 +552,13 @@ Each hook supports the same controlled/uncontrolled pattern as the `<Table>` com
 2. Create your feature branch: `git checkout -b feature/my-feature`
 3. Install dependencies: `npm install`
 4. Run the demo: `npm run dev`
-5. Run tests: `npm test`
-6. Commit your changes: `git commit -m 'Add my feature'`
-7. Push to the branch: `git push origin feature/my-feature`
-8. Open a Pull Request
+5. Check your change: `npm run lint && npm test && npm run build && npm run check:dist && npm run check:consumer`
+6. If you changed public behaviour, update the README, `llms.txt` and the JSDoc, then run `npm run docs:llms`. Add the change under `## Unreleased` in `CHANGELOG.md` (don't bump the version)
+7. Commit your changes: `git commit -m 'Add my feature'`
+8. Push to the branch: `git push origin feature/my-feature`
+9. Open a Pull Request
+
+Contributor details (architecture, security invariants that must stay, the per-issue workflow) are in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
 
 ## License
 

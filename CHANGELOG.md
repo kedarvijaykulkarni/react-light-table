@@ -5,9 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## 2.3.0 - 2026-11-29
 
-AI-assistant discovery, documentation accuracy, and the first fixes from the
+AI-assistant discovery, documentation accuracy, and fixes from the
 v2.3 hardening epic (#11): #13, #14, #15, #16, #21, #26 and most of #12. The new `exports` map keeps
 the root import, `dist/index`, and every explicit file path under `dist/` working.
+
+**Upgrading from 2.2.x:** see "Upgrading from 2.2.x" in the README for a table of the
+behaviour changes (deep imports, CSV cells, row keys, sort order, controlled `page`,
+`emptyMessage`, the `url` size limit).
 
 ### Fixed
 

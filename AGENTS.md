@@ -15,9 +15,11 @@ Instructions for Codex and other coding agents working in this repo. Claude Code
 ## Commands
 
 ```bash
-npm run lint      # tsc --noEmit
-npm run test      # vitest run
+npm run lint      # tsc --noEmit for the library, type-level tests and demo/
+npm run test      # vitest run (use --testTimeout=30000 on a loaded machine)
 npm run build     # rollup -> dist/
+npm run check:dist      # after build: both bundles start with 'use client'
+npm run check:consumer  # after build: npm pack + strict consumer tsc and Node require/import
 npx vitest run -t "name substring"   # single test
 npx vitest run --coverage
 npm run docs:llms # after build: regenerate llms-full.txt and demo/public copies
@@ -57,7 +59,7 @@ Use these at the matching step:
 3. **Branch.** `<type>/<issue#>-<short-slug>`, for example `fix/12-public-types`. The type comes from the issue title prefix (`fix`, `feat`, `ci`, `test`, `chore`, `a11y`→`fix`).
 4. **Mark in progress.** In `TODOS.md`, set the row to `in-progress` and fill in the branch and today's date.
 5. **Implement.** Work each checkbox in the issue: write a failing test, fix it, and preserve the security invariants. If an item turns out to be wrong or out of scope, leave it unchecked and explain why in the PR.
-6. **Verify.** `npm run lint && npm run test && npm run build` must all pass. Update CLAUDE.md's test count if it changed.
+6. **Verify.** `npm run lint && npm run test && npm run build && npm run check:dist && npm run check:consumer` must all pass. Update CLAUDE.md's test count if it changed.
 7. **Update the tracker in the same PR:**
    - set the row to `pr-open`, with the PR number and date
    - move "▶ Next up" to the next `todo` row

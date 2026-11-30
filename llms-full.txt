@@ -174,6 +174,7 @@ npm install @kedman1234/react-light-table
 - **Safer CSV export:** negative numbers such as `-125` are kept, and more formula-injection forms are blocked.
 - **Pagination fixes:** clearing a search no longer jumps back to a stale page, and `emptyMessage` shows when a search matches nothing.
 - **AI-assistant docs:** [`llms.txt`](llms.txt) and JSDoc on the whole public API (shown in IDE hovers).
+- **Auditable package:** readable, unminified bundles with sourcemaps that include the original source, and no test files in the tarball.
 
 ### Upgrading from 2.2.x
 

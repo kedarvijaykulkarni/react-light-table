@@ -76,6 +76,13 @@ behaviour changes (deep imports, CSV cells, row keys, sort order, controlled `pa
   Extensionless deep imports other than `dist/index` and directory imports such as
   `dist/Table` no longer resolve.
 - New package `description` and `keywords`.
+- **Readable bundles for supply-chain review.** `dist/index.js` and
+  `dist/index.esm.js` are no longer minified (your bundler minifies them for
+  production), the sourcemaps embed the original TypeScript, `table.css` is not
+  minified, and the test-only `dist/setupTests.d.ts` no longer ships. `files` lists
+  the published outputs explicitly and `build` cleans `dist/` first. The packed
+  tarball grows from about 35 kB (2.2.2) to about 113 kB, mostly sourcemaps;
+  your production bundle size does not change after minification. The `terser` devDependency was removed.
 - `prepublishOnly` also runs `check:dist` (asserts `'use client'`), `check:consumer`
   (packs the package and type-checks a strict consumer under bundler, NodeNext and
   no-CSS-declaration setups) and `docs:llms`. `lint` also type-checks `demo/`.

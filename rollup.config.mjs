@@ -1,6 +1,5 @@
 import typescript from '@rollup/plugin-typescript';
 import postcss from 'rollup-plugin-postcss';
-import terser from '@rollup/plugin-terser';
 import peerDepsExternal from 'rollup-plugin-peer-deps-external';
 
 /**
@@ -21,16 +20,20 @@ const stripCssImportsFromDeclarations = () => ({
 export default {
   input: 'src/index.ts',
   output: [
+    // #13: Next.js App Router client boundary as the first statement of each bundle.
+    // Bundles ship unminified (readable, easier to audit); consumers' bundlers minify.
     {
       file: 'dist/index.js',
       format: 'cjs',
       sourcemap: true,
       exports: 'named',
+      banner: "'use client';",
     },
     {
       file: 'dist/index.esm.js',
       format: 'esm',
       sourcemap: true,
+      banner: "'use client';",
     },
   ],
   plugins: [
@@ -39,16 +42,13 @@ export default {
       tsconfig: './tsconfig.json',
       declaration: true,
       declarationDir: 'dist',
-      exclude: ['**/*.test.ts', '**/*.test.tsx', '**/*.test-d.ts', '**/*.test-d.tsx', 'demo/**'],
+      exclude: ['**/*.test.ts', '**/*.test.tsx', '**/*.test-d.ts', '**/*.test-d.tsx', 'src/setupTests.ts', 'demo/**'],
     }),
     stripCssImportsFromDeclarations(),
     postcss({
       extract: 'table.css',
-      minimize: true,
+      minimize: false,
     }),
-    // #13: Next.js App Router client boundary. Added via terser's preamble because
-    // terser drops a rollup output.banner directive.
-    terser({ format: { preamble: "'use client';" } }),
   ],
   external: ['react', 'react-dom', 'react/jsx-runtime'],
 };

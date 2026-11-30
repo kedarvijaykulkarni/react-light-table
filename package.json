@@ -28,7 +28,12 @@
     "./dist/*": "./dist/*"
   },
   "files": [
-    "dist",
+    "dist/index.js",
+    "dist/index.js.map",
+    "dist/index.esm.js",
+    "dist/index.esm.js.map",
+    "dist/table.css",
+    "dist/**/*.d.ts",
     "README.md",
     "LICENSE",
     "llms.txt"
@@ -63,7 +68,6 @@
     "react-dom": ">=18.0.0"
   },
   "devDependencies": {
-    "@rollup/plugin-terser": "^1.0.2",
     "@rollup/plugin-typescript": "^12.3.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
@@ -83,14 +87,14 @@
     "vitest": "^4.1.12"
   },
   "scripts": {
-    "build": "rollup -c",
+    "build": "npm run clean && rollup -c",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "dev": "vite demo",
     "lint": "tsc --noEmit && tsc -p tsconfig.demo.json",
     "prepublishOnly": "npm run lint && npm run test && npm run build && npm run check:dist && npm run check:consumer && npm run docs:llms",
-    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "clean": "node scripts/clean.mjs",
     "docs:llms": "node scripts/build-llms.mjs",
     "check:dist": "node scripts/check-dist.mjs",
     "check:consumer": "node scripts/check-consumer.mjs",

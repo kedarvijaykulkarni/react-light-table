@@ -27,9 +27,10 @@ const MAX_KEY_LENGTH = MAX_ROW_KEY_LENGTH;
  *
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
- * at most 512 characters (compared as a string); otherwise `String(index)` is used, as in
- * earlier 2.x releases (so a keyless row's index can equal another row's real key; give
- * every row a real key). `<Table>` passes its own collision-free keys. Controlled
+ * at most 512 characters (compared as a string); otherwise `String(index)` is used, as
+ * earlier 2.x releases did for rows without the property (2.3.0 also treats `null`,
+ * object and over-long values as keyless). A keyless row's index can equal another row's
+ * real key, so give every row a real key. `<Table>` passes its own collision-free keys. Controlled
  * `selectedRows` entries without a usable key are matched to `data` by object
  * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it
@@ -53,6 +54,8 @@ export function useSelection<T extends object>(
   const isControlled = controlledSelectedRows !== undefined;
   const legacyKey = useCallback((item: T, index: number) => getLegacyRowKey(item, rowKey, index), [rowKey]);
   const keyOf = getKey ?? legacyKey;
+  // Same key policy as keyOf: <Table> rejects NUL-prefixed keys, the standalone hook does not.
+  const rejectLeadingNul = getKey !== undefined;
   const [internalKeys, setInternalKeys] = useState<Set<string>>(new Set());
 
   // Derive a Set<string> from the controlled T[] (own-property, length-checked keys).
@@ -63,7 +66,7 @@ export function useSelection<T extends object>(
     const keys = new Set<string>();
     const keyless = new Set<T>();
     for (const item of controlledSelectedRows) {
-      const key = readRowKey(item, rowKey);
+      const key = readRowKey(item, rowKey, rejectLeadingNul);
       if (key !== undefined) keys.add(key);
       else keyless.add(item);
     }
@@ -73,7 +76,7 @@ export function useSelection<T extends object>(
       });
     }
     return keys;
-  }, [isControlled, controlledSelectedRows, rowKey, data, keyOf]);
+  }, [isControlled, controlledSelectedRows, rowKey, data, keyOf, rejectLeadingNul]);
 
   // Effective selected keys: controlled value takes precedence over internal state
   const selectedKeys = isControlled ? controlledKeys : internalKeys;

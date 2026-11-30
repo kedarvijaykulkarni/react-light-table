@@ -504,7 +504,7 @@ The library also exports the internal hooks for advanced use cases:
 
 - `useSort<T>(data, onSort?, sortState?, onSortChange?)` - Sort state management; also returns `sortSkipped` (true when a dataset larger than 100,000 rows is left unsorted)
 - `useSearch<T>(data, searchableFields?, searchValue?, onSearchChange?)` - Search/filter logic; also returns `searchTruncated` (true when a query over 200 chars is ignored). `<Table>` renders a visible notice for both cases.
-- `useSelection<T>(data, rowKey, onSelectionChange?, selectedRows?)` - Selection management
+- `useSelection<T>(data, rowKey, onSelectionChange?, selectedRows?)` - Selection management. A row without a usable key is addressed as `String(index)` (as in 2.2.x); `<Table>` uses its own collision-free keys
 - `usePagination<T>(data, pageSize?, onPageChange?, page?)` - Pagination logic
 
 Each hook supports the same controlled/uncontrolled pattern as the `<Table>` component.

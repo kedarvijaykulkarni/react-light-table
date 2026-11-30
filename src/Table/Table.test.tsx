@@ -2833,6 +2833,24 @@ describe('Invariants (#15)', () => {
     expect(screen.getByLabelText('Select row 0')).not.toBeChecked();
   });
 
+  it('[7] standalone controlled useSelection matches NUL-prefixed ids by key, as in 2.2.x', () => {
+    const onSelectionChange = vi.fn();
+    const row: Loose = { id: '\u0000x', name: 'A' };
+    const copy: Loose = { id: '\u0000x', name: 'A' }; // a different object with the same id
+    const { result } = renderHook(() => useSelection<Loose>([row], 'id', onSelectionChange, [copy]));
+    expect(result.current.selectedRows).toEqual([row]);
+    expect(result.current.isAllSelected).toBe(true);
+  });
+
+  it('[7] standalone useSelection selects a row without the property by String(index)', () => {
+    const onSelectionChange = vi.fn();
+    const a = { name: 'A' } as Loose; // no id property at all (2.2.x contract)
+    const b: Loose = { id: 'b', name: 'B' };
+    const { result } = renderHook(() => useSelection<Loose>([a, b], 'id', onSelectionChange));
+    act(() => result.current.handleSelect('0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
   it('[7] standalone useSelection keeps the 2.x String(index) fallback contract', () => {
     const onSelectionChange = vi.fn();
     const a: Loose = { id: null, name: 'A' };

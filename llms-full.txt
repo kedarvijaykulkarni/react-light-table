@@ -90,7 +90,7 @@ interface TableProps<T> {
 
 interface SortState { key: string; direction: 'asc' | 'desc' | 'none' }
 
-// Standalone hooks (same logic <Table> uses)
+// Standalone hooks (same logic <Table> uses, except useSelection's keyless-row fallback: String(index))
 useSort<T>(data, onSort?, sortState?, onSortChange?)        // { sortState, sortedData, handleSort, resetSort, sortSkipped }
 useSearch<T>(data, searchableFields?, searchValue?, onSearchChange?) // { searchText, filteredData, handleSearch, clearSearch, searchTruncated }
 useSelection<T>(data, rowKey, onSelectionChange?, selectedRows?)     // { selectedKeys, selectedRows, isAllSelected, isRowSelected, handleSelect, handleSelectAll, clearSelection }
@@ -632,7 +632,7 @@ The library also exports the internal hooks for advanced use cases:
 
 - `useSort<T>(data, onSort?, sortState?, onSortChange?)` - Sort state management; also returns `sortSkipped` (true when a dataset larger than 100,000 rows is left unsorted)
 - `useSearch<T>(data, searchableFields?, searchValue?, onSearchChange?)` - Search/filter logic; also returns `searchTruncated` (true when a query over 200 chars is ignored). `<Table>` renders a visible notice for both cases.
-- `useSelection<T>(data, rowKey, onSelectionChange?, selectedRows?)` - Selection management
+- `useSelection<T>(data, rowKey, onSelectionChange?, selectedRows?)` - Selection management. A row without a usable key is addressed as `String(index)` (as in 2.2.x); `<Table>` uses its own collision-free keys
 - `usePagination<T>(data, pageSize?, onPageChange?, page?)` - Pagination logic
 
 Each hook supports the same controlled/uncontrolled pattern as the `<Table>` component.
@@ -1099,9 +1099,10 @@ interface UseSelectionResult<T> {
  *
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
- * at most 512 characters (compared as a string); otherwise `String(index)` is used, as in
- * earlier 2.x releases (so a keyless row's index can equal another row's real key; give
- * every row a real key). `<Table>` passes its own collision-free keys. Controlled
+ * at most 512 characters (compared as a string); otherwise `String(index)` is used, as
+ * earlier 2.x releases did for rows without the property (2.3.0 also treats `null`,
+ * object and over-long values as keyless). A keyless row's index can equal another row's
+ * real key, so give every row a real key. `<Table>` passes its own collision-free keys. Controlled
  * `selectedRows` entries without a usable key are matched to `data` by object
  * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it

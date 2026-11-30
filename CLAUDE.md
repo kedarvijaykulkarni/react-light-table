@@ -141,7 +141,7 @@ Several security invariants are intentionally enforced in the source - do not re
 - **Sort key sanitization** and `hasOwnProperty` checks in `useSort` (prototype pollution protection)
 - **className validation** regex in `helpers.ts` (CSS injection protection)
 - **30-second AbortController timeout** on fetch requests
-- **Max dataset size guard** (100K rows for sort, 10MB for fetch response)
+- **Max dataset size guard** (100K rows for sort, 10,000,000 bytes for the fetch response)
 - **Row-key guard** in `utils/helpers.ts` (`readRowKey`/`getSafeRowKey`: own primitive, max 512 chars, no leading NUL; Table's index fallback uses the disjoint `fallbackRowKey` namespace; standalone `useSelection` keeps the 2.x `String(index)` fallback via `getLegacyRowKey`), shared by `Table` and `useSelection` (prototype pollution protection)
 - **Sort-key check in `sortedData`** too, so a controlled `sortState` cannot bypass it; sorting reads own properties only (`getOwnValue`)
 - **10,000,000-byte fetch cap** enforced from `Content-Length` and while streaming; the 30 s timeout covers the body, and cleanup aborts the request

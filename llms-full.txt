@@ -8,6 +8,8 @@
 
 The npm package name is `@kedman1234/react-light-table` (scoped). The unscoped `react-light-table` on npm is a different, unrelated package.
 
+This file describes version **2.3.0**. Code written for 2.2.x keeps working; the behaviour changes are listed in the README section "Upgrading from 2.2.x".
+
 ## Install
 
 ```bash
@@ -40,6 +42,7 @@ npm install @kedman1234/react-light-table
    - `useSearch` ignores queries longer than 200 characters and returns all rows.
    - Search matches only string and number cells, case-insensitive substring.
    - Sort, search and CSV export use `row[path]`, not the `render`/`formatter` output.
+   - Sort order: numeric values (including numeric strings) compare as numbers, other values as case-insensitive strings; numbers come before text, and `null`/`undefined` always sort last.
    - CSV export prefixes with `'` any cell that starts with a tab or CR, or with `= + - @` (or fullwidth `＝ ＋ － ＠`) after optional whitespace (formula-injection guard). Plain numbers such as `-5` are exported unchanged. Open exports with the comma delimiter; other delimiters are not protected.
 
    `<Table>` shows a visible notice when a limit applies.
@@ -120,6 +123,7 @@ export function Users({ users }: { users: User[] }) {
 - [README](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/README.md): full props tables, examples, CSS variables
 - [llms-full.txt](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/llms-full.txt): this file, the README and the published TypeScript declarations in one file
 - [CHANGELOG](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/CHANGELOG.md)
+- [Upgrading from 2.2.x](https://github.com/kedarvijaykulkarni/react-light-table/blob/master/README.md#upgrading-from-22x): behaviour changes in 2.3.0
 - [npm](https://www.npmjs.com/package/@kedman1234/react-light-table)
 
 ---

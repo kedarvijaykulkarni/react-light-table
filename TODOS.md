@@ -45,6 +45,7 @@ _None yet. Each merged issue adds one line here. Cleared when a version is publi
 
 ## Log
 
+- 2026-11-30 - Codex per-issue deep reviews of #14, #15, #21 (run one at a time: low RAM), then four re-review rounds to MERGE-READY. Fixed a #15 P1 (keyless row key colliding with a real "0" id), plus abort-listener build-up, error-body deadline, duplicate expansion ids, the pagination clamp guard, mixed-type sort order, and a standalone `useSelection` semver break. 206 tests. README gained "What's New in 2.3.0" and "Upgrading from 2.2.x"; contributor guides refreshed.
 - 2026-11-29 - #14, #15, #21 added to release PR #31 (parallel agents; scoped gstack cso on #14 and #15: no supported findings).
 - 2026-11-29 - #12, #13, #16, #26 folded into the v2.3.0 release PR #31 (gstack cso found a ';' CSV bypass, fixed). #12 item [40] (rowKey object values / getRowId) deferred.
 - 2026-11-29 - v2.2.2 published. v2.3.0 release PR (docs/llm-discovery): llms.txt / llms-full.txt, public-API JSDoc, README guardrails, `exports` map (overlaps part of #12: exports only, not TS2344/TS2882). Untracked `.env` and `dist/index.js`.

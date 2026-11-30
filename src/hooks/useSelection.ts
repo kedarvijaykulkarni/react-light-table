@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { getSafeRowKey, readRowKey, MAX_ROW_KEY_LENGTH } from '../utils/helpers';
+import { getLegacyRowKey, readRowKey, MAX_ROW_KEY_LENGTH } from '../utils/helpers';
 
 interface UseSelectionResult<T> {
   selectedKeys: Set<string>;
@@ -15,27 +15,22 @@ interface UseSelectionResult<T> {
 const MAX_KEY_LENGTH = MAX_ROW_KEY_LENGTH;
 
 /**
- * Safely read a row key from an item: own, primitive, at most 512 characters
- * (CWE-1321). Falls back to String(index) otherwise.
- */
-const safeRowKey = getSafeRowKey;
-
-/**
  * Row selection keyed by `rowKey`, as used inside `<Table>`.
  *
  * @param data - Selectable rows.
  * @param rowKey - Row property that uniquely identifies a row. Rows without it fall back to their index.
  * @param onSelectionChange - Called with the selected row objects after each change.
  * @param controlledSelectedRows - Controlled selected rows; when not `undefined` the hook is controlled.
+ * @param getKey - Internal (used by `<Table>`): overrides how a row's key is computed.
  * @returns `selectedKeys`, `selectedRows`, `isAllSelected`, `isRowSelected(key)`,
  *   `handleSelect(key)`, `handleSelectAll(keys)` and `clearSelection()`.
  *
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
- * at most 512 characters that does not start with NUL (compared as a string); otherwise an
- * index-based fallback key (`fallbackRowKey(index)`, exported from the package) is used,
- * which never equals a real key. Standalone callers pass that key to `handleSelect`.
- * Controlled `selectedRows` entries without a usable key are matched to `data` by object
+ * at most 512 characters (compared as a string); otherwise `String(index)` is used, as in
+ * earlier 2.x releases (so a keyless row's index can equal another row's real key; give
+ * every row a real key). `<Table>` passes its own collision-free keys. Controlled
+ * `selectedRows` entries without a usable key are matched to `data` by object
  * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it
  * ignores keys longer than 512 characters.
@@ -52,8 +47,12 @@ export function useSelection<T extends object>(
   onSelectionChange?: (selectedRows: T[]) => void,
   /** Controlled selected rows. When provided the hook is selection-controlled. */
   controlledSelectedRows?: T[],
+  /** @internal Row-key function supplied by `<Table>`; must be referentially stable. */
+  getKey?: (item: T, index: number) => string,
 ): UseSelectionResult<T> {
   const isControlled = controlledSelectedRows !== undefined;
+  const legacyKey = useCallback((item: T, index: number) => getLegacyRowKey(item, rowKey, index), [rowKey]);
+  const keyOf = getKey ?? legacyKey;
   const [internalKeys, setInternalKeys] = useState<Set<string>>(new Set());
 
   // Derive a Set<string> from the controlled T[] (own-property, length-checked keys).
@@ -70,11 +69,11 @@ export function useSelection<T extends object>(
     }
     if (keyless.size > 0) {
       data.forEach((item, idx) => {
-        if (keyless.has(item)) keys.add(safeRowKey(item, rowKey, idx));
+        if (keyless.has(item)) keys.add(keyOf(item, idx));
       });
     }
     return keys;
-  }, [isControlled, controlledSelectedRows, rowKey, data]);
+  }, [isControlled, controlledSelectedRows, rowKey, data, keyOf]);
 
   // Effective selected keys: controlled value takes precedence over internal state
   const selectedKeys = isControlled ? controlledKeys : internalKeys;
@@ -90,7 +89,7 @@ export function useSelection<T extends object>(
           next.add(key);
         }
         if (onSelectionChange) {
-          const selected = data.filter((item, idx) => next.has(safeRowKey(item, rowKey, idx)));
+          const selected = data.filter((item, idx) => next.has(keyOf(item, idx)));
           onSelectionChange(selected);
         }
       } else {
@@ -102,14 +101,14 @@ export function useSelection<T extends object>(
             next.add(key);
           }
           if (onSelectionChange) {
-            const selected = data.filter((item, idx) => next.has(safeRowKey(item, rowKey, idx)));
+            const selected = data.filter((item, idx) => next.has(keyOf(item, idx)));
             onSelectionChange(selected);
           }
           return next;
         });
       }
     },
-    [isControlled, controlledKeys, data, rowKey, onSelectionChange]
+    [isControlled, controlledKeys, data, keyOf, onSelectionChange]
   );
 
   const handleSelectAll = useCallback(
@@ -125,7 +124,7 @@ export function useSelection<T extends object>(
         if (onSelectionChange) {
           const selected = allSelected
             ? []
-            : data.filter((item, idx) => next.has(safeRowKey(item, rowKey, idx)));
+            : data.filter((item, idx) => next.has(keyOf(item, idx)));
           onSelectionChange(selected);
         }
       } else {
@@ -135,14 +134,14 @@ export function useSelection<T extends object>(
           if (onSelectionChange) {
             const selected = allSelected
               ? []
-              : data.filter((item, idx) => next.has(safeRowKey(item, rowKey, idx)));
+              : data.filter((item, idx) => next.has(keyOf(item, idx)));
             onSelectionChange(selected);
           }
           return next;
         });
       }
     },
-    [isControlled, controlledKeys, data, rowKey, onSelectionChange]
+    [isControlled, controlledKeys, data, keyOf, onSelectionChange]
   );
 
   const clearSelection = useCallback(() => {
@@ -161,12 +160,12 @@ export function useSelection<T extends object>(
 
   const isAllSelected = useMemo(() => {
     if (data.length === 0) return false;
-    return data.every((item, idx) => selectedKeys.has(safeRowKey(item, rowKey, idx)));
-  }, [data, selectedKeys, rowKey]);
+    return data.every((item, idx) => selectedKeys.has(keyOf(item, idx)));
+  }, [data, selectedKeys, keyOf]);
 
   const selectedRows = useMemo(
-    () => data.filter((item, idx) => selectedKeys.has(safeRowKey(item, rowKey, idx))),
-    [data, selectedKeys, rowKey]
+    () => data.filter((item, idx) => selectedKeys.has(keyOf(item, idx))),
+    [data, selectedKeys, keyOf]
   );
 
   return {

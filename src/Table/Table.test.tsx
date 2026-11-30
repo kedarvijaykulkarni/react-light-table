@@ -9,7 +9,6 @@ import { useSort } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { usePagination } from '../hooks/usePagination';
 import { useSelection } from '../hooks/useSelection';
-import { fallbackRowKey } from '../index';
 
 // --- Test Data ---
 
@@ -2795,7 +2794,7 @@ describe('Invariants (#15)', () => {
     const objectKey: Loose = { id: { n: 1 } };
     const onSelectionChange = vi.fn();
     const { result } = renderHook(() => useSelection<Loose>([inherited, objectKey], 'id', onSelectionChange));
-    act(() => result.current.handleSelect(fallbackRowKey(1)));
+    act(() => result.current.handleSelect('1')); // standalone hook keeps the 2.x String(index) fallback
     expect(onSelectionChange).toHaveBeenLastCalledWith([objectKey]);
     expect(result.current.selectedRows).toEqual([objectKey]);
   });
@@ -2821,13 +2820,27 @@ describe('Invariants (#15)', () => {
     errorSpy.mockRestore();
   });
 
-  it('[7] a real key starting with NUL is treated as unusable', () => {
+  it('[7] in Table, a real key starting with NUL is treated as unusable', async () => {
+    const user = userEvent.setup();
     const onSelectionChange = vi.fn();
-    const a: Loose = { id: '\u0000row:1' };
-    const b: Loose = { id: 'b' };
+    const a: Loose = { id: '\u0000row:1', name: 'A' };
+    const b: Loose = { id: null, name: 'B' }; // fallback key for index 1 is "\u0000row:1"
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 1'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([b]);
+    expect(screen.getByLabelText('Select row 0')).not.toBeChecked();
+  });
+
+  it('[7] standalone useSelection keeps the 2.x String(index) fallback contract', () => {
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: null, name: 'A' };
+    const b: Loose = { id: 'b', name: 'B' };
     const { result } = renderHook(() => useSelection<Loose>([a, b], 'id', onSelectionChange));
-    act(() => result.current.handleSelect(fallbackRowKey(0)));
+    act(() => result.current.handleSelect('0'));
     expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+    expect(result.current.selectedRows).toEqual([a]);
   });
 
   it('[7] controlled selection keeps rows that use an index fallback', async () => {

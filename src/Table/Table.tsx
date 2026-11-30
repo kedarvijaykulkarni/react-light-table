@@ -463,6 +463,12 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
     onSortChange,
   );
 
+  // Collision-free keys (disjoint fallback namespace) shared by rendering and selection.
+  const selectionKeyOf = useCallback(
+    (item: T, index: number) => getRowKey(item, rowKey, index),
+    [rowKey]
+  );
+
   const allVisibleKeys = useMemo(
     () => sortedData.map((item, index) => getRowKey(item, rowKey, index)),
     [sortedData, rowKey]
@@ -473,7 +479,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
     isRowSelected,
     handleSelect,
     handleSelectAll,
-  } = useSelection<T>(sortedData, rowKey as string, onSelectionChange, controlledSelectedRows);
+  } = useSelection<T>(sortedData, rowKey as string, onSelectionChange, controlledSelectedRows, selectionKeyOf);
 
   const {
     currentPage,

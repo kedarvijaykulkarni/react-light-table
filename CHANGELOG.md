@@ -23,9 +23,8 @@ the root import, `dist/index`, and every explicit file path under `dist/` workin
   selection and select-all, so `null` keys behave the same everywhere. Index-based keys
   live in their own namespace, so they never collide with a real id like `"0"`, and they
   include the page offset, so selecting a keyless row on page 2 selects that row.
-  Controlled `selectedRows` keeps keyless rows (matched by reference). Standalone
-  `useSelection` callers must address keyless rows with the newly exported
-  `fallbackRowKey(index)` instead of `String(index)`. An unsafe
+  Controlled `selectedRows` keeps keyless rows (matched by reference). The standalone
+  `useSelection` hook keeps its 2.x `String(index)` fallback. An unsafe
   `column.className` is no longer emitted. Symbol-valued cells, throwing conversions
   and throwing getters no longer crash sorting or row-key reads.
 - **Pagination and empty state (#21).** A clamped page is written back (internal

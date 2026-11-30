@@ -671,7 +671,6 @@ export type { TableProps, ColumnDef, SortState } from './Table/Table.types';
 export { useSort } from './hooks/useSort';
 export { useSearch } from './hooks/useSearch';
 export { useSelection } from './hooks/useSelection';
-export { fallbackRowKey } from './utils/helpers';
 export { usePagination } from './hooks/usePagination';
 ```
 
@@ -1094,15 +1093,16 @@ interface UseSelectionResult<T> {
  * @param rowKey - Row property that uniquely identifies a row. Rows without it fall back to their index.
  * @param onSelectionChange - Called with the selected row objects after each change.
  * @param controlledSelectedRows - Controlled selected rows; when not `undefined` the hook is controlled.
+ * @param getKey - Internal (used by `<Table>`): overrides how a row's key is computed.
  * @returns `selectedKeys`, `selectedRows`, `isAllSelected`, `isRowSelected(key)`,
  *   `handleSelect(key)`, `handleSelectAll(keys)` and `clearSelection()`.
  *
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
- * at most 512 characters that does not start with NUL (compared as a string); otherwise an
- * index-based fallback key (`fallbackRowKey(index)`, exported from the package) is used,
- * which never equals a real key. Standalone callers pass that key to `handleSelect`.
- * Controlled `selectedRows` entries without a usable key are matched to `data` by object
+ * at most 512 characters (compared as a string); otherwise `String(index)` is used, as in
+ * earlier 2.x releases (so a keyless row's index can equal another row's real key; give
+ * every row a real key). `<Table>` passes its own collision-free keys. Controlled
+ * `selectedRows` entries without a usable key are matched to `data` by object
  * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it
  * ignores keys longer than 512 characters.
@@ -1115,7 +1115,9 @@ interface UseSelectionResult<T> {
  */
 export declare function useSelection<T extends object>(data: T[], rowKey: string, onSelectionChange?: (selectedRows: T[]) => void, 
 /** Controlled selected rows. When provided the hook is selection-controlled. */
-controlledSelectedRows?: T[]): UseSelectionResult<T>;
+controlledSelectedRows?: T[], 
+/** @internal Row-key function supplied by `<Table>`; must be referentially stable. */
+getKey?: (item: T, index: number) => string): UseSelectionResult<T>;
 export {};
 ```
 

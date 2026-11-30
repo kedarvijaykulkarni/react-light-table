@@ -96,16 +96,29 @@ export const FALLBACK_ROW_KEY_PREFIX = '\u0000row:';
 
 /**
  * Read a row's key as a string: an own, primitive (string/number/bigint/boolean),
- * non-null value of at most MAX_ROW_KEY_LENGTH characters that does not start with NUL.
- * Returns undefined otherwise.
+ * non-null value of at most MAX_ROW_KEY_LENGTH characters. With `rejectLeadingNul`
+ * (the default, used by `<Table>`), a key starting with NUL is also unusable so it can
+ * never equal a fallbackRowKey. Returns undefined otherwise.
  */
-export function readRowKey<T extends object>(item: T, rowKey: string): string | undefined {
+export function readRowKey<T extends object>(
+  item: T,
+  rowKey: string,
+  rejectLeadingNul = true
+): string | undefined {
   const value = getOwnValue(item, rowKey);
   const type = typeof value;
   if (type !== 'string' && type !== 'number' && type !== 'bigint' && type !== 'boolean') return undefined;
   const key = String(value);
-  if (key.length > MAX_ROW_KEY_LENGTH || key.startsWith('\u0000')) return undefined;
+  if (key.length > MAX_ROW_KEY_LENGTH || (rejectLeadingNul && key.startsWith('\u0000'))) return undefined;
   return key;
+}
+
+/**
+ * The 2.x standalone `useSelection` key: own primitive of at most 512 characters, else
+ * `String(index)`. Kept for backward compatibility; `<Table>` uses getSafeRowKey instead.
+ */
+export function getLegacyRowKey<T extends object>(item: T, rowKey: string, index: number): string {
+  return readRowKey(item, rowKey, false) ?? String(index);
 }
 
 /** Index-fallback key for a row without a usable key; disjoint from every real key. */

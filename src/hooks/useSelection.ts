@@ -33,7 +33,8 @@ const safeRowKey = getSafeRowKey;
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
  * at most 512 characters that does not start with NUL (compared as a string); otherwise an
- * index-based fallback key (`fallbackRowKey(index)`) is used, which never equals a real key.
+ * index-based fallback key (`fallbackRowKey(index)`, exported from the package) is used,
+ * which never equals a real key. Standalone callers pass that key to `handleSelect`.
  * Controlled `selectedRows` entries without a usable key are matched to `data` by object
  * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it

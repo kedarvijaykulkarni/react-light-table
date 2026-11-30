@@ -9,7 +9,7 @@ import { useSort } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { usePagination } from '../hooks/usePagination';
 import { useSelection } from '../hooks/useSelection';
-import { fallbackRowKey } from '../utils/helpers';
+import { fallbackRowKey } from '../index';
 
 // --- Test Data ---
 
@@ -2589,23 +2589,32 @@ describe('Remote fetch invariants (#14)', () => {
     });
   }
 
-  it('ignores a stale success that settles after the url changed', async () => {
-    const calls = mockControlledFetch(false);
+  it('ignores a stale success whose body was read just before the url was removed', async () => {
+    // Remove the url (effect cleanup) from inside JSON.parse: after the body read finished,
+    // before the success write. Only the cancelled guard can stop that write, and with no
+    // url nothing overwrites it.
+    const firstBody = JSON.stringify(oneRow('First'));
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true, status: 200, statusText: 'OK', headers: JSON_HEADERS, text: () => Promise.resolve(firstBody),
+    });
+    let removeUrl: () => void = () => {};
+    const realParse = JSON.parse;
+    vi.spyOn(JSON, 'parse').mockImplementation((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+      if (text === firstBody) removeUrl();
+      return realParse(text, reviver);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const { rerender } = render(
-      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" />
+      <Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/a" rowKey="id" emptyMessage="Nothing" />
     );
-    await waitFor(() => expect(calls).toHaveLength(1));
-    rerender(<Table<TestItem> columns={TEST_COLUMNS} url="https://api.example.com/b" rowKey="id" />);
-    await waitFor(() => expect(calls).toHaveLength(2));
-
-    calls[1].resolve(oneRow('Second'));
-    await waitFor(() => expect(screen.getByText('Second')).toBeInTheDocument());
-
-    calls[0].resolve(oneRow('First'));
+    removeUrl = () => {
+      removeUrl = () => {};
+      rerender(<Table<TestItem> columns={TEST_COLUMNS} rowKey="id" emptyMessage="Nothing" />);
+    };
+    await waitFor(() => expect(JSON.parse).toHaveBeenCalledWith(firstBody));
     await flush();
     expect(screen.queryByText('First')).not.toBeInTheDocument();
-    expect(screen.getByText('Second')).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('Nothing')).toBeInTheDocument();
   });
 
   it('ignores a stale failure that settles after the url changed', async () => {
@@ -2887,6 +2896,36 @@ describe('Invariants (#15)', () => {
     expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
   });
 
+  it('[7] expansion panel ids stay unique when a keyless row index equals a real id', async () => {
+    const user = userEvent.setup();
+    const rows: Loose[] = [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+      { id: null, name: 'C' }, // index 2
+      { id: '2', name: 'D' },
+    ];
+    render(
+      <Table<Loose>
+        columns={SEL_COLUMNS}
+        data={rows}
+        rowKey="id"
+        pageSize={2}
+        page={2}
+        expandable={{ render: (r: Loose) => <span>detail {String(r.name)}</span> }}
+      />,
+    );
+    const buttons = screen.getAllByRole('button', { name: /Expand row 2/ });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[0]);
+    await user.click(buttons[1]);
+    const ids = buttons.map((b) => b.getAttribute('aria-controls'));
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) {
+      expect(id).not.toContain('\u0000');
+      expect(document.getElementById(id as string)).not.toBeNull();
+    }
+  });
+
   // [52] A rejected column.className is not emitted at all.
   it('[52] a className that fails validation is not emitted on th or td', () => {
     const cols: ColumnDef<TestItem>[] = [
@@ -3042,13 +3081,16 @@ describe('Pagination, empty state and comparator (#21)', () => {
     function hookProps(rows: number, page: number | undefined) {
       return { data: LARGE_DATA.slice(0, rows), page };
     }
+    const onPageChange = vi.fn();
     const { result, rerender } = renderHook(
-      ({ data, page }: { data: TestItem[]; page: number | undefined }) => usePagination(data, 10, undefined, page),
+      ({ data, page }: { data: TestItem[]; page: number | undefined }) => usePagination(data, 10, onPageChange, page),
       { initialProps: hookProps(50, undefined) },
     );
     act(() => result.current.goToPage(5));
+    onPageChange.mockClear();
     rerender(hookProps(50, 5)); // controlled, page 5
-    rerender(hookProps(15, 5)); // clamps 5 -> 2, nobody listens
+    rerender(hookProps(15, 5)); // clamps 5 -> 2; the parent ignores it
+    expect(onPageChange.mock.calls).toEqual([[2]]); // the controlled guard now holds "5:2"
     rerender(hookProps(15, undefined)); // back to uncontrolled with internal page 5
     expect(result.current.currentPage).toBe(2);
     rerender(hookProps(50, undefined)); // must not jump back to page 5

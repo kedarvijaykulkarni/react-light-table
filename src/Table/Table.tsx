@@ -213,6 +213,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
           const { signal } = controller;
           const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
           if (signal.aborted) {
+            pending.catch(() => {}); // a read started on an aborted stream may reject later
             onAbort();
             return;
           }
@@ -733,7 +734,10 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
           const rowIndex = pageIdx + 1;
           const keyStr = getRowKey(item, rowKey, absoluteIdx);
           // Readable form for labels and ids: the real key, else the row index (as before).
-          const keyLabel = readRowKey(item, rowKey) ?? String(absoluteIdx);
+          const realKey = readRowKey(item, rowKey);
+          const keyLabel = realKey ?? String(absoluteIdx);
+          // Disjoint prefixes: a keyless row and a row whose real id equals its index never share an id.
+          const panelId = realKey !== undefined ? `rlt-expanded-k-${realKey}` : `rlt-expanded-i-${absoluteIdx}`;
           const selected = isRowSelected(keyStr);
           const expanded = isExpanded(keyStr);
           const expandColIndex = isSelectable ? 1 : 0;
@@ -780,7 +784,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
                       className="rlt-expand-btn"
                       aria-label={`${expanded ? 'Collapse' : 'Expand'} row ${keyLabel}`}
                       aria-expanded={expanded}
-                      aria-controls={`rlt-expanded-${keyLabel}`}
+                      aria-controls={panelId}
                       onClick={() => toggleExpanded(keyStr)}
                     >
                       <ExpandIcon expanded={expanded} />
@@ -825,7 +829,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
               {expandable && expanded && (
                 <tr className="rlt-expanded-row" role="row">
                   <td
-                    id={`rlt-expanded-${keyLabel}`}
+                    id={panelId}
                     className="rlt-expanded-cell"
                     colSpan={colSpan}
                     role="gridcell"

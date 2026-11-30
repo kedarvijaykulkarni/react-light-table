@@ -171,7 +171,7 @@ These rules come from the source code. Code that breaks them compiles but misbeh
 4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, at most 10,000,000 bytes, completing within 30 s, with a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
 5. **Everything is client-side.** Search, sort and pagination run over the rows the table holds. Controlled props hand the *state* to you. They do not turn on a server-side mode. For server-side paging, pass one page as `data`, omit `pageSize`, and render your own pager.
 6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
-7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. A key must be an own primitive of at most 512 characters; otherwise the row falls back to an internal index-based key, which never collides with real keys but changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
+7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. A key must be an own primitive of at most 512 characters that does not start with a NUL character; otherwise the row falls back to an internal index-based key, which never collides with real keys but changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
 8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
 9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path` and `rowKey` are type-checked against `Row`'s keys.
 10. **Next.js App Router:** the bundles ship with `"use client"`, so you can import `<Table>` straight into a Server Component page.
@@ -671,6 +671,7 @@ export type { TableProps, ColumnDef, SortState } from './Table/Table.types';
 export { useSort } from './hooks/useSort';
 export { useSearch } from './hooks/useSearch';
 export { useSelection } from './hooks/useSelection';
+export { fallbackRowKey } from './utils/helpers';
 export { usePagination } from './hooks/usePagination';
 ```
 
@@ -1099,7 +1100,8 @@ interface UseSelectionResult<T> {
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
  * at most 512 characters that does not start with NUL (compared as a string); otherwise an
- * index-based fallback key (`fallbackRowKey(index)`) is used, which never equals a real key.
+ * index-based fallback key (`fallbackRowKey(index)`, exported from the package) is used,
+ * which never equals a real key. Standalone callers pass that key to `handleSelect`.
  * Controlled `selectedRows` entries without a usable key are matched to `data` by object
  * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it

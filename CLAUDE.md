@@ -127,7 +127,7 @@ To run a single test by name:
 npx vitest run --reporter=verbose -t "test name substring"
 ```
 
-Current test count: **202 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
+Current test count: **203 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
 
 ### Security Constraints to Preserve
 

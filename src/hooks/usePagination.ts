@@ -44,7 +44,7 @@ function normalizePage(page: number): number {
  * Requested pages are floored and clamped to `1..totalPages` (`NaN` becomes 1). When the
  * effective page is clamped (for example a filter shrinks `totalPages`), the clamped page is
  * stored: internal state when uncontrolled, one `onPageChange` call when controlled (skipped
- * while there are 0 rows).
+ * while there are 0 rows or no `onPageChange` is set; a handler added later still gets it).
  *
  * @example
  * ```ts
@@ -76,28 +76,31 @@ export function usePagination<T>(
     return Math.min(Math.max(1, normalizePage(rawPage)), totalPages);
   }, [rawPage, totalPages]);
 
-  // When the effective page is clamped (e.g. a filter shrinks totalPages), store it:
-  // internal state in uncontrolled mode, onPageChange in controlled mode. Fires once
-  // per (rawPage, safePage) change, so a parent that ignores the callback cannot loop.
-  // Controlled mode skips this while there are no rows, so an empty (e.g. still-loading)
+  // When the effective page is clamped (e.g. a filter shrinks totalPages), store it.
+  // Uncontrolled: always write internal state (idempotent, so it cannot loop).
+  // Controlled: call onPageChange once per (rawPage, safePage) clamp, so a parent that
+  // ignores the callback cannot loop. A clamp counts as delivered only when a handler
+  // exists, and it is skipped while there are no rows, so an empty (e.g. still-loading)
   // dataset does not reset a page restored from the URL.
   const onPageChangeRef = useRef(onPageChange);
   onPageChangeRef.current = onPageChange;
+  const hasPageHandler = onPageChange !== undefined;
   const lastClampRef = useRef('');
   useEffect(() => {
     if (rawPage === safePage) {
       lastClampRef.current = '';
       return;
     }
-    const clamp = `${rawPage}:${safePage}`;
-    if ((isControlled && totalItems === 0) || lastClampRef.current === clamp) return;
-    lastClampRef.current = clamp;
-    if (isControlled) {
-      onPageChangeRef.current?.(safePage);
-    } else {
+    if (!isControlled) {
       setInternalPage(safePage);
+      return;
     }
-  }, [rawPage, safePage, totalItems, isControlled]);
+    if (totalItems === 0 || !hasPageHandler) return;
+    const clamp = `${rawPage}:${safePage}`;
+    if (lastClampRef.current === clamp) return;
+    lastClampRef.current = clamp;
+    onPageChangeRef.current?.(safePage);
+  }, [rawPage, safePage, totalItems, isControlled, hasPageHandler]);
 
   const paginatedData = useMemo(() => {
     if (!size) return data;

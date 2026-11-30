@@ -43,7 +43,7 @@ These rules come from the source code. Code that breaks them compiles but misbeh
 4. **`url` is strict.** It needs an absolute `http(s)` URL that returns a top-level JSON array, with `Content-Type: application/json`, at most 10,000,000 bytes, completing within 30 s, with a 2xx status. It sends no custom headers. Anything else shows the error state. Otherwise fetch the data yourself and pass `data` + `loading`.
 5. **Everything is client-side.** Search, sort and pagination run over the rows the table holds. Controlled props hand the *state* to you. They do not turn on a server-side mode. For server-side paging, pass one page as `data`, omit `pageSize`, and render your own pager.
 6. **Controlled vs. uncontrolled.** A dimension is controlled when its value prop (`searchValue`, `sortState`, `page`, `selectedRows`) is not `undefined`. You must update it from the paired callback, or the UI won't change. "Unsorted" is `{ key: "", direction: "none" }`.
-7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. A key must be an own primitive of at most 512 characters; otherwise the row falls back to its index, which changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
+7. **Give rows a unique `rowKey`** (default `"id"`) when using selection or pagination. A key must be an own primitive of at most 512 characters; otherwise the row falls back to an internal index-based key, which never collides with real keys but changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
 8. **Keep `columns` stable.** Define them at module scope or wrap them in `useMemo`. A new array on every render resets the column-visibility toggles.
 9. **Row types:** both `interface Row { ... }` and `type Row = { ... }` work. `path` and `rowKey` are type-checked against `Row`'s keys.
 10. **Next.js App Router:** the bundles ship with `"use client"`, so you can import `<Table>` straight into a Server Component page.
@@ -130,7 +130,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `isSearchable` | `boolean` | `false` | Show the toolbar with the search input and column-visibility menu |
 | `isSelectable` | `boolean` | `false` | Show selection checkboxes |
 | `searchableFields` | `string[]` | all visible columns | Which column paths to search |
-| `pageSize` | `number` | - | Rows per page (omit to show all) |
+| `pageSize` | `number` | - | Rows per page (omit to show all). Fractions are floored; `NaN`, infinite or below 1 disables paging |
 | `loading` | `boolean` | `false` | External loading state control |
 | `emptyMessage` | `string \| ReactNode` | `'No data available'` | Shown when there are no rows, including when a search matches nothing |
 | `errorMessage` | `string \| ReactNode` | `'Failed to load data'` | Error state message |
@@ -152,7 +152,7 @@ For authenticated APIs, relative URLs, proxies, or non-array payloads, fetch in 
 | `onSearchChange` | `(text: string) => void` | - | Called on every search input change |
 | `sortState` | `SortState` | `onSortChange` | Controlled sort state |
 | `onSortChange` | `(state: SortState) => void` | - | Called when user clicks a sort button |
-| `page` | `number` | `onPageChange` | Controlled current page (1-based) |
+| `page` | `number` | `onPageChange` | Controlled current page (1-based). Fractions are floored and out-of-range pages are clamped; a clamped page is reported once through `onPageChange` (not while there are 0 rows) |
 | `selectedRows` | `T[]` | `onSelectionChange` | Controlled selected rows |
 
 ### Column Definition (`ColumnDef<T>`)

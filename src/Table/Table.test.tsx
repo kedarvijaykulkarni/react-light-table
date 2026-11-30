@@ -9,6 +9,7 @@ import { useSort } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { usePagination } from '../hooks/usePagination';
 import { useSelection } from '../hooks/useSelection';
+import { fallbackRowKey } from '../utils/helpers';
 
 // --- Test Data ---
 
@@ -2785,9 +2786,105 @@ describe('Invariants (#15)', () => {
     const objectKey: Loose = { id: { n: 1 } };
     const onSelectionChange = vi.fn();
     const { result } = renderHook(() => useSelection<Loose>([inherited, objectKey], 'id', onSelectionChange));
-    act(() => result.current.handleSelect('1'));
+    act(() => result.current.handleSelect(fallbackRowKey(1)));
     expect(onSelectionChange).toHaveBeenLastCalledWith([objectKey]);
     expect(result.current.selectedRows).toEqual([objectKey]);
+  });
+
+  // Codex #15 review: fallback keys must never collide with real keys.
+  it('[7] a fallback row never shares a key with a real "0" id', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a: Loose = { id: 'x'.repeat(513), name: 'A' };
+    const b: Loose = { id: '0', name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    // Both rows read "row 0" to a screen reader (index 0 and id "0"), but they are distinct rows.
+    const boxes = screen.getAllByLabelText('Select row 0');
+    expect(boxes).toHaveLength(2);
+    await user.click(boxes[1]);
+    expect(onSelectionChange).toHaveBeenLastCalledWith([b]);
+    expect(boxes[0]).not.toBeChecked();
+    const dupKeyWarnings = errorSpy.mock.calls.filter((c) => String(c[0]).includes('same key'));
+    expect(dupKeyWarnings).toHaveLength(0);
+    errorSpy.mockRestore();
+  });
+
+  it('[7] a real key starting with NUL is treated as unusable', () => {
+    const onSelectionChange = vi.fn();
+    const a: Loose = { id: '\u0000row:1' };
+    const b: Loose = { id: 'b' };
+    const { result } = renderHook(() => useSelection<Loose>([a, b], 'id', onSelectionChange));
+    act(() => result.current.handleSelect(fallbackRowKey(0)));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
+  });
+
+  it('[7] controlled selection keeps rows that use an index fallback', async () => {
+    const user = userEvent.setup();
+    const a: Loose = { id: null, name: 'A' };
+    const b: Loose = { id: { n: 2 }, name: 'B' };
+    const c: Loose = { id: 'c', name: 'C' };
+    function Parent() {
+      const [sel, setSel] = useState<Loose[]>([]);
+      return (
+        <Table<Loose>
+          columns={SEL_COLUMNS}
+          data={[a, b, c]}
+          rowKey="id"
+          isSelectable
+          selectedRows={sel}
+          onSelectionChange={setSel}
+        />
+      );
+    }
+    render(<Parent />);
+    await user.click(screen.getByLabelText('Select all rows'));
+    expect(screen.getByLabelText('Select row 0')).toBeChecked();
+    expect(screen.getByLabelText('Select row 1')).toBeChecked();
+    expect(screen.getByLabelText('Select row c')).toBeChecked();
+    // A single click on a fallback row toggles it off (it was retained as selected).
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(screen.getByLabelText('Select row 0')).not.toBeChecked();
+    expect(screen.getByLabelText('Select row 1')).toBeChecked();
+  });
+
+  it('[7] fallback keys on page 2 select the clicked row, not a page-1 row', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const rows: Loose[] = [
+      { id: null, name: 'A' },
+      { id: null, name: 'B' },
+      { id: null, name: 'C' },
+    ];
+    render(
+      <Table<Loose>
+        columns={SEL_COLUMNS}
+        data={rows}
+        rowKey="id"
+        isSelectable
+        pageSize={2}
+        page={2}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    await user.click(screen.getByLabelText('Select row 2'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([rows[2]]);
+    expect(screen.getByLabelText('Select row 2')).toBeChecked();
+  });
+
+  it('[7] a throwing rowKey getter falls back to the index', async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = vi.fn();
+    const a = { name: 'A' } as Loose;
+    Object.defineProperty(a, 'id', { enumerable: true, get: () => { throw new Error('boom'); } });
+    const b: Loose = { id: 'b', name: 'B' };
+    render(
+      <Table<Loose> columns={SEL_COLUMNS} data={[a, b]} rowKey="id" isSelectable onSelectionChange={onSelectionChange} />,
+    );
+    await user.click(screen.getByLabelText('Select row 0'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([a]);
   });
 
   // [52] A rejected column.className is not emitted at all.
@@ -2822,6 +2919,38 @@ describe('Invariants (#15)', () => {
     const { result } = renderHook(() => useSort<Loose>(rows));
     expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
     expect(result.current.sortedData).toHaveLength(4);
+  });
+
+  it('[24] sorting converts a cell value once per comparison', () => {
+    let calls = 0;
+    // Numeric on odd conversions, throws on even ones: a second conversion in the same
+    // comparison would throw.
+    const flaky = {
+      [Symbol.toPrimitive]: () => {
+        calls++;
+        if (calls % 2 === 0) throw new Error('second conversion');
+        return 3;
+      },
+    };
+    const { result } = renderHook(() => useSort<Loose>([{ id: 1, v: flaky }, { id: 2, v: 1 }]));
+    expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
+    expect(result.current.sortedData.map((r) => r.id)).toEqual([2, 1]);
+  });
+
+  it('[24] sorting survives throwing conversions and getters', () => {
+    const callable = Object.assign(() => 0, {
+      [Symbol.toPrimitive]: () => {
+        throw new Error('no primitive');
+      },
+    });
+    const throwingGetter = { id: 9 } as Loose;
+    Object.defineProperty(throwingGetter, 'v', { enumerable: true, get: () => { throw new Error('getter'); } });
+    const rows: Loose[] = [{ id: 2, v: 1 }, { id: 3, v: callable }, throwingGetter, { id: 4, v: 0 }];
+    const { result } = renderHook(() => useSort<Loose>(rows));
+    expect(() => act(() => result.current.handleSort('v'))).not.toThrow();
+    expect(result.current.sortedData).toHaveLength(4);
+    // The throwing getter reads as missing, so that row sorts last.
+    expect(result.current.sortedData[3]).toBe(throwingGetter);
   });
 });
 
@@ -2863,11 +2992,67 @@ describe('Pagination, empty state and comparator (#21)', () => {
     expect(onPageChange).toHaveBeenCalledTimes(1);
     expect(onPageChange).toHaveBeenLastCalledWith(2);
 
-    // Parent ignores the callback and re-renders with the same props: no loop.
+    // Parent ignores the callback; the row count changes (16) but the clamp is still 5 -> 2,
+    // so the effect reruns and the guard must suppress a second call.
     rerender(
-      <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 15)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />,
+      <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 16)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />,
     );
     expect(onPageChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('[21] controlled: the clamp guard re-arms after the page becomes valid again', () => {
+    const onPageChange = vi.fn();
+    const props = { columns: TEST_COLUMNS, rowKey: 'id' as const, pageSize: 10, page: 5, onPageChange };
+    const { rerender } = render(<Table<TestItem> {...props} data={LARGE_DATA.slice(0, 15)} />);
+    expect(onPageChange.mock.calls).toEqual([[2]]);
+    rerender(<Table<TestItem> {...props} data={LARGE_DATA} />); // page 5 valid again
+    rerender(<Table<TestItem> {...props} data={LARGE_DATA.slice(0, 15)} />); // clamps again
+    expect(onPageChange.mock.calls).toEqual([[2], [2]]);
+  });
+
+  it('[21] controlled: no clamp is reported while there are 0 rows', () => {
+    const onPageChange = vi.fn();
+    const props = { columns: TEST_COLUMNS, rowKey: 'id' as const, pageSize: 10, page: 3, onPageChange };
+    const { rerender } = render(<Table<TestItem> {...props} data={[]} />);
+    expect(onPageChange).not.toHaveBeenCalled();
+    rerender(<Table<TestItem> {...props} data={LARGE_DATA} />); // the page from the URL survives
+    expect(onPageChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/Showing 21-30 of 50 results/)).toBeInTheDocument();
+  });
+
+  it('[21] controlled: StrictMode reports a clamp once', () => {
+    const onPageChange = vi.fn();
+    render(
+      <React.StrictMode>
+        <Table<TestItem> columns={TEST_COLUMNS} data={LARGE_DATA.slice(0, 15)} rowKey="id" pageSize={10} page={5} onPageChange={onPageChange} />
+      </React.StrictMode>,
+    );
+    expect(onPageChange.mock.calls).toEqual([[2]]);
+  });
+
+  it('[21] controlled: a handler added later still receives a pending clamp', () => {
+    const onPageChange = vi.fn();
+    const props = { columns: TEST_COLUMNS, rowKey: 'id' as const, pageSize: 10, page: 5, data: LARGE_DATA.slice(0, 15) };
+    const { rerender } = render(<Table<TestItem> {...props} />);
+    rerender(<Table<TestItem> {...props} onPageChange={onPageChange} />);
+    expect(onPageChange.mock.calls).toEqual([[2]]);
+  });
+
+  it('[21] uncontrolled clamp is stored even after a controlled phase hit the same clamp', () => {
+    function hookProps(rows: number, page: number | undefined) {
+      return { data: LARGE_DATA.slice(0, rows), page };
+    }
+    const { result, rerender } = renderHook(
+      ({ data, page }: { data: TestItem[]; page: number | undefined }) => usePagination(data, 10, undefined, page),
+      { initialProps: hookProps(50, undefined) },
+    );
+    act(() => result.current.goToPage(5));
+    rerender(hookProps(50, 5)); // controlled, page 5
+    rerender(hookProps(15, 5)); // clamps 5 -> 2, nobody listens
+    rerender(hookProps(15, undefined)); // back to uncontrolled with internal page 5
+    expect(result.current.currentPage).toBe(2);
+    rerender(hookProps(50, undefined)); // must not jump back to page 5
+    expect(result.current.currentPage).toBe(2);
   });
 
   it('[21] controlled: a parent that follows onPageChange settles on the clamped page', () => {
@@ -2945,6 +3130,22 @@ describe('Pagination, empty state and comparator (#21)', () => {
     expect(screen.getByText('Nothing here!')).toBeInTheDocument();
     // The search box stays so the user can change the query.
     expect(screen.getByLabelText('Search table data')).toBeInTheDocument();
+  });
+
+  // Codex #21 [3]: numbers order before text, so mixed columns have one consistent order.
+  it('[23] mixed numeric and text values sort transitively (numbers first)', () => {
+    const rows = [
+      { id: 1, v: '1a' },
+      { id: 2, v: '10' },
+      { id: 3, v: '2' },
+    ];
+    for (const perm of [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const data = perm.map((i) => rows[i]);
+      const asc = renderHook(() => useSort(data, undefined, { key: 'v', direction: 'asc' }));
+      expect(asc.result.current.sortedData.map((r) => r.v)).toEqual(['2', '10', '1a']);
+      const desc = renderHook(() => useSort(data, undefined, { key: 'v', direction: 'desc' }));
+      expect(desc.result.current.sortedData.map((r) => r.v)).toEqual(['1a', '10', '2']);
+    }
   });
 
   // [23] Comparator antisymmetry for nullish values.

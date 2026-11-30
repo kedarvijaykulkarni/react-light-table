@@ -29,7 +29,13 @@ const MAX_COMPARABLE_LENGTH = 10_000;
 export function toComparableString(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'object') return '';
-  const str = String(value);
+  let str: string;
+  try {
+    // Throws on symbols and on values whose primitive conversion throws.
+    str = String(value);
+  } catch {
+    return '';
+  }
   return (str.length > MAX_COMPARABLE_LENGTH ? str.slice(0, MAX_COMPARABLE_LENGTH) : str).toUpperCase();
 }
 
@@ -37,13 +43,21 @@ export function toComparableString(value: unknown): string {
  * Check if a value is numeric.
  */
 export function isNumericValue(value: unknown): boolean {
-  if (value === null || value === undefined || value === '') return false;
-  // Number() throws on symbols and on objects without a primitive conversion.
-  if (typeof value === 'symbol') return false;
+  return !isNaN(toNumberOrNaN(value));
+}
+
+/**
+ * Convert a value to a number exactly once, or NaN when it is empty or not numeric.
+ * Number() throws on symbols and on values whose primitive conversion throws; those read
+ * as NaN. Callers keep the result instead of converting again (a conversion can change).
+ */
+export function toNumberOrNaN(value: unknown): number {
+  if (value === null || value === undefined || value === '') return NaN;
+  if (typeof value === 'symbol') return NaN;
   try {
-    return !isNaN(Number(value));
+    return Number(value);
   } catch {
-    return false;
+    return NaN;
   }
 }
 
@@ -63,25 +77,43 @@ export function getItemValue<T extends object>(
  * Read an own property of a row; inherited properties read as undefined (CWE-1321).
  */
 export function getOwnValue<T extends object>(item: T, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(item, key) ? getItemValue(item, key) : undefined;
+  try {
+    return Object.prototype.hasOwnProperty.call(item, key) ? getItemValue(item, key) : undefined;
+  } catch {
+    // A throwing getter or proxy trap reads as a missing value instead of crashing.
+    return undefined;
+  }
 }
 
 /** Maximum length for a row-key string (prototype-pollution / memory guard - CWE-1321) */
 export const MAX_ROW_KEY_LENGTH = 512;
 
 /**
+ * Prefix of index-fallback row keys. Real keys starting with NUL are treated as unusable,
+ * so a fallback key can never equal a real key (no duplicate React keys or shared selection).
+ */
+export const FALLBACK_ROW_KEY_PREFIX = '\u0000row:';
+
+/**
  * Read a row's key as a string: an own, primitive (string/number/bigint/boolean),
- * non-null value of at most MAX_ROW_KEY_LENGTH characters. Returns undefined otherwise.
+ * non-null value of at most MAX_ROW_KEY_LENGTH characters that does not start with NUL.
+ * Returns undefined otherwise.
  */
 export function readRowKey<T extends object>(item: T, rowKey: string): string | undefined {
   const value = getOwnValue(item, rowKey);
   const type = typeof value;
   if (type !== 'string' && type !== 'number' && type !== 'bigint' && type !== 'boolean') return undefined;
   const key = String(value);
-  return key.length <= MAX_ROW_KEY_LENGTH ? key : undefined;
+  if (key.length > MAX_ROW_KEY_LENGTH || key.startsWith('\u0000')) return undefined;
+  return key;
 }
 
-/** Row key via readRowKey, falling back to String(index) when the key is unusable. */
+/** Index-fallback key for a row without a usable key; disjoint from every real key. */
+export function fallbackRowKey(index: number): string {
+  return FALLBACK_ROW_KEY_PREFIX + index;
+}
+
+/** Row key via readRowKey, falling back to fallbackRowKey(index) when the key is unusable. */
 export function getSafeRowKey<T extends object>(item: T, rowKey: string, index: number): string {
-  return readRowKey(item, rowKey) ?? String(index);
+  return readRowKey(item, rowKey) ?? fallbackRowKey(index);
 }

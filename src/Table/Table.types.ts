@@ -122,10 +122,11 @@ export interface TableProps<T = Record<string, unknown>> {
   url?: string;
   /**
    * Row property used as the unique row identity (selection, React keys).
-   * The key must be an own string, number, bigint or boolean of at most 512 characters.
-   * Rows without a usable key fall back to their index in the filtered and sorted rows,
-   * which is not a stable identity (it changes with sort and filter). Always provide a
-   * real unique key when using selection.
+   * The key must be an own string, number, bigint or boolean of at most 512 characters
+   * that does not start with NUL. Rows without a usable key fall back to an internal key
+   * built from their index in the filtered and sorted rows (page offset included). It never
+   * equals a real key, but it is not a stable identity (it changes with sort and filter).
+   * Always provide a real unique key when using selection.
    * @default 'id'
    */
   rowKey?: keyof T & string;
@@ -156,6 +157,7 @@ export interface TableProps<T = Record<string, unknown>> {
   searchableFields?: string[];
   /**
    * Rows per page. Omit (or pass `0`) to show all rows without pagination.
+   * Fractions are floored; `NaN`, infinite or a value below 1 also disables paging.
    */
   pageSize?: number;
   /**

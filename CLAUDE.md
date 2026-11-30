@@ -127,7 +127,7 @@ To run a single test by name:
 npx vitest run --reporter=verbose -t "test name substring"
 ```
 
-Current test count: **182 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
+Current test count: **202 tests**, all passing. Type-level tests live in `src/types.test-d.tsx` (checked by `npm run lint`).
 
 ### Security Constraints to Preserve
 
@@ -138,7 +138,7 @@ Several security invariants are intentionally enforced in the source - do not re
 - **className validation** regex in `helpers.ts` (CSS injection protection)
 - **30-second AbortController timeout** on fetch requests
 - **Max dataset size guard** (100K rows for sort, 10MB for fetch response)
-- **Row-key guard** in `utils/helpers.ts` (`readRowKey`/`getSafeRowKey`: own primitive, max 512 chars), shared by `Table` and `useSelection` (prototype pollution protection)
+- **Row-key guard** in `utils/helpers.ts` (`readRowKey`/`getSafeRowKey`: own primitive, max 512 chars, no leading NUL; index fallback uses the disjoint `fallbackRowKey` namespace), shared by `Table` and `useSelection` (prototype pollution protection)
 - **Sort-key check in `sortedData`** too, so a controlled `sortState` cannot bypass it; sorting reads own properties only (`getOwnValue`)
 - **10,000,000-byte fetch cap** enforced from `Content-Length` and while streaming; the 30 s timeout covers the body, and cleanup aborts the request
 

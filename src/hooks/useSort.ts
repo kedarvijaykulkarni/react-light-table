@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import type { SortState } from '../Table/Table.types';
-import { toComparableString, isNumericValue, getOwnValue } from '../utils/helpers';
+import { toComparableString, toNumberOrNaN, getOwnValue } from '../utils/helpers';
 
 interface UseSortResult<T> {
   sortState: SortState;
@@ -42,8 +42,9 @@ export const MAX_SORTABLE_ROWS = 100_000;
  *   ignored. A controlled `sortState` with such a key leaves the data unsorted.
  * - Only own row properties are compared (inherited ones read as missing).
  * - Values are compared numerically when both are numeric, otherwise as
- *   case-insensitive strings; `null`/`undefined` sort last and compare equal to each
- *   other; objects compare as `''`; symbols never throw.
+ *   case-insensitive strings; numeric values order before text; `null`/`undefined` sort
+ *   last and compare equal to each other; objects compare as `''`; symbols, throwing
+ *   conversions and throwing getters never throw.
  * - Above {@link MAX_SORTABLE_ROWS} (100,000) rows the data is returned unsorted and
  *   `sortSkipped` is `true`.
  *
@@ -147,9 +148,20 @@ export function useSort<T extends object>(
       if (nullA || nullB) return nullA === nullB ? 0 : nullA ? 1 : -1;
 
       // Numeric comparison
-      if (isNumericValue(valA) && isNumericValue(valB)) {
-        const diff = Number(valA) - Number(valB);
+      // Convert once: a value's primitive conversion may differ (or throw) on a second call.
+      const numA = toNumberOrNaN(valA);
+      const numB = toNumberOrNaN(valB);
+      const isNumA = !isNaN(numA);
+      const isNumB = !isNaN(numB);
+      if (isNumA && isNumB) {
+        const diff = numA - numB;
         return direction === 'asc' ? diff : -diff;
+      }
+      // Mixed numeric and text: numbers order before text, so the comparator stays
+      // transitive ('2' < '10' < '1a' instead of a cycle).
+      if (isNumA !== isNumB) {
+        const order = isNumA ? -1 : 1;
+        return direction === 'asc' ? order : -order;
       }
 
       // String comparison

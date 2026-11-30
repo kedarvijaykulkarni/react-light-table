@@ -29,7 +29,7 @@ npm install @kedman1234/react-light-table
    It sends no custom headers or options (only browser defaults such as same-origin cookies). For those cases, or for wrapped responses, fetch the data yourself and pass `data` plus `loading`.
 6. **Everything is client-side.** Search, sort and pagination always run over the rows the table holds. Controlled props (`searchValue`/`onSearchChange`, `sortState`/`onSortChange`, `page`/`onPageChange`, `selectedRows`/`onSelectionChange`) give the parent the state; they do not enable server-side mode. For server-side paging, pass only the current page as `data`, omit `pageSize`, and render your own pager. `page` is clamped to the page count computed from `data`, and the clamped page is reported once through `onPageChange` (not while the table has 0 rows). `page` and `pageSize` are normalized: fractions are floored, `NaN` page means 1, and a `pageSize` that is `NaN`, infinite or below 1 disables paging.
 7. **Controlled means fully owned.** A dimension is controlled when its value prop is not `undefined`. Always pair the value with its callback and update state in it, or the UI will not change. The unsorted state is `{ key: '', direction: 'none' }`.
-8. **Give rows a unique `rowKey`** (default `'id'`) when using selection or pagination. A row key must be an own string, number, bigint or boolean of at most 512 characters; rows without one (missing, `null`, object, inherited or too long) fall back to their index in the filtered and sorted list, which changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
+8. **Give rows a unique `rowKey`** (default `'id'`) when using selection or pagination. A row key must be an own string, number, bigint or boolean of at most 512 characters that does not start with a NUL character; rows without one (missing, `null`, object, inherited, too long or a throwing getter) fall back to an internal key built from their index in the filtered and sorted list (page offset included). That key never equals a real key, but it changes after a sort or filter. `onSelectionChange` only receives selected rows that match the current search.
 9. **Keep `columns` and `data` stable.** Define columns at module scope or wrap them in `useMemo`. A new `columns` array resets column visibility state.
 10. **Built-in limits:**
    - `useSort` leaves data unsorted above 100,000 rows.
@@ -70,7 +70,7 @@ interface TableProps<T> {
   searchableFields?: string[];       // default: visible column paths
   pageSize?: number;                 // omit = no pagination
   loading?: boolean;
-  emptyMessage?: ReactNode;          // default 'No data available'
+  emptyMessage?: ReactNode;          // default 'No data available'; also shown when a search matches nothing
   errorMessage?: ReactNode;          // default 'Failed to load data'
   stickyHeader?: boolean; striped?: boolean; bordered?: boolean;
   virtualized?: boolean;             // height via --rlt-virtual-height (400px)

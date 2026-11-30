@@ -4,7 +4,7 @@ import { useSort, MAX_SORTABLE_ROWS } from '../hooks/useSort';
 import { useSearch } from '../hooks/useSearch';
 import { useSelection } from '../hooks/useSelection';
 import { usePagination, normalizePageSize } from '../hooks/usePagination';
-import { getDefaultClassName, getSafeRowKey, isSafeClassName } from '../utils/helpers';
+import { getDefaultClassName, getSafeRowKey, isSafeClassName, readRowKey } from '../utils/helpers';
 import './table.css';
 
 const VIRT_BUFFER = 10;
@@ -487,6 +487,9 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
     pageNumbers,
   } = usePagination<T>(sortedData, pageSize, onPageChange, controlledPage);
 
+  // 0-based index of the first row on this page within sortedData (0 when paging is off).
+  const pageOffset = startIndex > 0 ? startIndex - 1 : 0;
+
   useEffect(() => {
     if (!virtualized || !virtualScrollRef.current) return;
     virtualScrollRef.current.scrollTop = 0;
@@ -724,10 +727,13 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
         )}
 
         {rowsToRender.map((item, localIdx) => {
-          const absoluteIdx = virtualized ? virtStart + localIdx : localIdx;
           const pageIdx = virtualized ? virtStart + localIdx : localIdx;
+          // Index in sortedData (page offset included), matching the keys useSelection uses.
+          const absoluteIdx = pageOffset + pageIdx;
           const rowIndex = pageIdx + 1;
           const keyStr = getRowKey(item, rowKey, absoluteIdx);
+          // Readable form for labels and ids: the real key, else the row index (as before).
+          const keyLabel = readRowKey(item, rowKey) ?? String(absoluteIdx);
           const selected = isRowSelected(keyStr);
           const expanded = isExpanded(keyStr);
           const expandColIndex = isSelectable ? 1 : 0;
@@ -748,13 +754,13 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
                     data-rlt-col={0}
                     onKeyDown={handleGridCellKeyDown}
                     onFocus={() => setActiveCell({ row: rowIndex, col: 0 })}
-                    aria-label={`Selection for row ${keyStr}`}
+                    aria-label={`Selection for row ${keyLabel}`}
                   >
                     <input
                       type="checkbox"
                       checked={selected}
                       onChange={() => handleSelect(keyStr)}
-                      aria-label={`Select row ${keyStr}`}
+                      aria-label={`Select row ${keyLabel}`}
                     />
                   </td>
                 )}
@@ -767,14 +773,14 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
                     data-rlt-col={expandColIndex}
                     onKeyDown={handleGridCellKeyDown}
                     onFocus={() => setActiveCell({ row: rowIndex, col: expandColIndex })}
-                    aria-label={`Expansion for row ${keyStr}`}
+                    aria-label={`Expansion for row ${keyLabel}`}
                   >
                     <button
                       type="button"
                       className="rlt-expand-btn"
-                      aria-label={`${expanded ? 'Collapse' : 'Expand'} row ${keyStr}`}
+                      aria-label={`${expanded ? 'Collapse' : 'Expand'} row ${keyLabel}`}
                       aria-expanded={expanded}
-                      aria-controls={`rlt-expanded-${keyStr}`}
+                      aria-controls={`rlt-expanded-${keyLabel}`}
                       onClick={() => toggleExpanded(keyStr)}
                     >
                       <ExpandIcon expanded={expanded} />
@@ -819,7 +825,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
               {expandable && expanded && (
                 <tr className="rlt-expanded-row" role="row">
                   <td
-                    id={`rlt-expanded-${keyStr}`}
+                    id={`rlt-expanded-${keyLabel}`}
                     className="rlt-expanded-cell"
                     colSpan={colSpan}
                     role="gridcell"
@@ -841,6 +847,7 @@ function Table<T extends object>(props: TableProps<T>): React.JSX.Element {
     );
   }, [
     paginatedData,
+    pageOffset,
     rowKey,
     isSelectable,
     isRowSelected,

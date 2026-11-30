@@ -32,8 +32,10 @@ const safeRowKey = getSafeRowKey;
  *
  * @remarks
  * A row key is its own `rowKey` value when that is a string, number, bigint or boolean of
- * at most 512 characters (compared as a string); otherwise the row's index is used.
- * Controlled `selectedRows` entries without a usable key are ignored. `handleSelectAll`
+ * at most 512 characters that does not start with NUL (compared as a string); otherwise an
+ * index-based fallback key (`fallbackRowKey(index)`) is used, which never equals a real key.
+ * Controlled `selectedRows` entries without a usable key are matched to `data` by object
+ * reference. `handleSelectAll`
  * toggles: when every given key is already selected it clears the selection, and it
  * ignores keys longer than 512 characters.
  *
@@ -53,16 +55,25 @@ export function useSelection<T extends object>(
   const isControlled = controlledSelectedRows !== undefined;
   const [internalKeys, setInternalKeys] = useState<Set<string>>(new Set());
 
-  // Derive a Set<string> from the controlled T[] (uses hasOwnProperty to stay safe)
+  // Derive a Set<string> from the controlled T[] (own-property, length-checked keys).
+  // Entries without a usable key are matched to `data` by reference, so rows that use an
+  // index fallback stay selected after a parent stores the emitted rows.
   const controlledKeys = useMemo<Set<string>>(() => {
     if (!isControlled || !controlledSelectedRows) return new Set();
     const keys = new Set<string>();
+    const keyless = new Set<T>();
     for (const item of controlledSelectedRows) {
       const key = readRowKey(item, rowKey);
       if (key !== undefined) keys.add(key);
+      else keyless.add(item);
+    }
+    if (keyless.size > 0) {
+      data.forEach((item, idx) => {
+        if (keyless.has(item)) keys.add(safeRowKey(item, rowKey, idx));
+      });
     }
     return keys;
-  }, [isControlled, controlledSelectedRows, rowKey]);
+  }, [isControlled, controlledSelectedRows, rowKey, data]);
 
   // Effective selected keys: controlled value takes precedence over internal state
   const selectedKeys = isControlled ? controlledKeys : internalKeys;

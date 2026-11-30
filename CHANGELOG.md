@@ -19,14 +19,19 @@ the root import, `dist/index`, and every explicit file path under `dist/` workin
   after a failed fetch clears the stale error.
 - **Security invariants (#15).** Sort-key validation also applies to a controlled
   `sortState`, and sorting reads own properties only. One row-key extractor (own
-  primitive, at most 512 characters, else index) is used for rendering, selection and
-  select-all, so `null` keys behave the same everywhere. An unsafe `column.className`
-  is no longer emitted. Symbol-valued cells no longer crash sorting.
+  primitive, at most 512 characters, else an index-based key) is used for rendering,
+  selection and select-all, so `null` keys behave the same everywhere. Index-based keys
+  live in their own namespace, so they never collide with a real id like `"0"`, and they
+  include the page offset, so selecting a keyless row on page 2 selects that row.
+  Controlled `selectedRows` keeps keyless rows (matched by reference). An unsafe
+  `column.className` is no longer emitted. Symbol-valued cells, throwing conversions
+  and throwing getters no longer crash sorting or row-key reads.
 - **Pagination and empty state (#21).** A clamped page is written back (internal
   state, or one `onPageChange` call when controlled), so clearing a search no longer
   jumps back to a stale page. `page`/`pageSize` are normalized (fractions, `NaN`,
   `Infinity`). `emptyMessage` now shows when a search matches nothing. Two nullish
-  values compare equal, so the sort comparator is consistent.
+  values compare equal (comparator antisymmetry), and in a column that mixes numbers
+  and text, numbers now sort before text so the order is transitive.
 - **Interface row types compile (#12, TS2344).** `Table`, `useSort`, `useSearch`
   and `useSelection` now take `T extends object` instead of
   `T extends Record<string, unknown>`, so `interface Row {...}` works under
